@@ -747,7 +747,7 @@
       const when = arrival ? `到店 ${arrival}` : "";
       const meta = [booked, when, record.partySize].filter(Boolean).join(" · ") || "未记录预约信息";
       const dishCount = Number(record.dishCount) || 0;
-      const price = record.packagePrice ? `套餐价 ${record.packagePrice}` : (dishCount ? "单点" : "无菜单");
+      const price = record.packagePrice ? `套餐价 ${record.packagePrice}` : (dishCount ? "单点" : "无菜品");
       const fileName = record.hash ? `${record.hash}.html` : "旧记录";
       const dishSummary = (record.dishes || []).map((dish) => `${dish.name}${dish.price ? ` ${dish.price}` : ""}`).join("、");
       return `<div class="history-row"><div class="history-cell"><strong>${escapeHtml(record.guest || "未命名客人")}</strong><span>${escapeHtml(meta)}</span></div><div class="history-cell" title="${escapeHtml(dishSummary || "未记录菜品")}"><strong>${escapeHtml(record.packageName || (dishCount ? "单点菜品" : "无菜单"))}</strong><span>${escapeHtml(price)}${dishCount ? ` · ${dishCount} 道菜` : ""}</span></div><span>${escapeHtml(record.generatedAt || "—")}</span><span>${escapeHtml(record.expiresAt || "—")}</span><div class="history-cell history-file"><code title="${escapeHtml(record.key || fileName)}">${escapeHtml(fileName)}</code><a href="${escapeHtml(record.url)}" target="_blank" rel="noreferrer">打开 ↗</a></div><div class="history-cell history-actions"><button class="row-action danger" data-delete-record="${record.id}" aria-label="删除记录">×</button></div></div>`;
