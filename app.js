@@ -885,15 +885,25 @@
     const local = [...sources].filter((src) => src && !/^(data:|https?:|blob:)/i.test(src));
     if (!local.length) return html;
     const replacements = new Map();
+    const failed = [];
     await Promise.all(local.map(async (src) => {
       try {
         const response = await fetch(src);
-        if (!response.ok) return;
+        if (!response.ok) {
+          failed.push(src);
+          return;
+        }
         replacements.set(src, await readFile(await response.blob()));
       } catch (error) {
-        // Leave the original path when the file cannot be read.
+        failed.push(src);
       }
     }));
+    // A published page that still points at 127.0.0.1 is worse than a clear
+    // failure: the guest would see a broken image with no way to recover.
+    if (failed.length) {
+      console.error("images could not be inlined", failed);
+      throw new Error(`有 ${failed.length} 张图片无法读取，请重新上传后再发布`);
+    }
     let output = html;
     replacements.forEach((dataUrl, src) => {
       output = output.split(`src="${src}"`).join(`src="${dataUrl}"`);

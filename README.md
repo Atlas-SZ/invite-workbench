@@ -335,6 +335,9 @@ Node 版本低于 22.5。用 `node -v` 确认，升级 Node 后重装依赖。
 **点「生成并上传」提示 `Failed to fetch`？**  
 这不是 COS 报错，而是页面连不上本地 Node 服务。0.1.2 起，读取上传图片失败不会再让服务退出，桌面版也会自动重启服务并刷新页面。仍然出现时，重启应用，并查看数据目录下的 `server.log` 与 `startup.log`（Windows 为 `%APPDATA%\invite-workbench\data\`，macOS 为 `~/Library/Application Support/invite-workbench/data/`）；常见诱因是图片被其他程序占用、被杀毒软件锁定，或磁盘权限变化。
 
+**发布时提示「有图片无法读取」？**  
+邀请函发布前会把图片内联进 HTML；只要有图片读不到，就会停止发布，避免生成一张破图的邀请函。回到「店铺信息」重新上传对应图片（或从素材库移除）再试。
+
 **发布成功但链接打不开？**  
 多半是 `COS_PUBLIC_BASE_URL` 与对象实际域名不一致，或桶/对象不是公有读。先在 COS 控制台直接打开对象确认。
 
