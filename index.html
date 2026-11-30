@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#15243b" />
+    <title>邀请函工作台</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600&display=swap" rel="stylesheet" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <aside class="sidebar" aria-label="主导航">
+        <div class="brand-lockup">
+          <div class="brand-mark" data-brand-mark>食</div>
+          <div>
+            <div class="brand-name" data-brand-name>邀请函工作台</div>
+            <div class="brand-sub" data-brand-sub>LOCAL PUBLISHER</div>
+          </div>
+        </div>
+
+        <div class="workspace-switcher" role="button" tabindex="0" aria-label="当前店铺">
+          <div class="workspace-avatar" data-workspace-avatar>店</div>
+          <div class="workspace-copy">
+            <strong data-workspace-name>未命名店铺</strong>
+            <span data-workspace-branch>本地工作区</span>
+          </div>
+          <span class="chevron">⌄</span>
+        </div>
+
+        <nav class="main-nav">
+          <div class="nav-label">工作区</div>
+          <button class="nav-item" data-view="overview"><span class="nav-icon">⌂</span><span>概览</span></button>
+          <button class="nav-item active" data-view="invite"><span class="nav-icon">✦</span><span>邀请函生成</span><span class="nav-badge">草稿</span></button>
+          <div class="nav-label nav-label-spaced">内容管理</div>
+          <button class="nav-item" data-view="packages"><span class="nav-icon">▤</span><span>套餐管理</span></button>
+          <button class="nav-item" data-view="dishes"><span class="nav-icon">◫</span><span>菜品管理</span></button>
+          <button class="nav-item" data-view="assets"><span class="nav-icon">▧</span><span>素材库</span></button>
+          <button class="nav-item" data-view="history"><span class="nav-icon">◷</span><span>发布记录</span></button>
+
+          <div class="nav-label nav-label-spaced">配置</div>
+          <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span>工作台设置</span></button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="storage-card">
+            <div class="storage-head"><span>本地数据（SQLite）</span><strong>—</strong></div>
+            <div class="storage-note">SQLite · data/workbench.db</div>
+          </div>
+          <button class="help-button"><span>?</span> 使用帮助</button>
+          <div class="profile-row"><div class="profile-avatar" data-operator-avatar>管</div><div><strong data-operator-name>管理员</strong><span data-operator-role>本地账号</span></div><span class="more">•••</span></div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div>
+            <div class="breadcrumb"><span>工作区</span><b>/</b><strong>邀请函生成</strong></div>
+            <h1>创建一份新的邀请函</h1>
+          </div>
+          <div class="topbar-actions">
+            <button class="icon-button" title="快捷键" aria-label="快捷键">⌘K</button>
+            <button class="icon-button" title="通知" aria-label="通知">♧<i></i></button>
+            <button class="preview-top-button" data-action="open-preview"><span>◉</span> 查看当前预览</button>
+          </div>
+        </header>
+
+        <div class="content-grid">
+          <section class="workspace-panel" aria-label="邀请函配置">
+            <div class="stepper" role="tablist" aria-label="邀请函制作步骤">
+              <button class="step-item active" data-step="0" role="tab" aria-selected="true"><span class="step-number">01</span><span>店铺信息</span></button>
+              <button class="step-item" data-step="1" role="tab" aria-selected="false"><span class="step-number">02</span><span>预设文案</span></button>
+              <button class="step-item" data-step="2" role="tab" aria-selected="false"><span class="step-number">03</span><span>客人信息</span></button>
+              <button class="step-item" data-step="3" role="tab" aria-selected="false"><span class="step-number">04</span><span>预览发布</span></button>
+            </div>
+
+            <div id="step-content" class="step-content"></div>
+          </section>
+
+          <aside class="preview-panel" aria-label="邀请函实时预览">
+            <div class="preview-panel-head">
+              <div><span class="eyebrow">LIVE PREVIEW</span><h2>手机邀请函</h2></div>
+              <div class="preview-head-actions"><span class="save-state"><i></i> 已自动保存</span><button class="plain-icon" data-action="open-preview" aria-label="放大预览">↗</button></div>
+            </div>
+            <div class="phone-frame" id="phone-preview"></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

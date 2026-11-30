@@ -1,0 +1,86 @@
+{
+  "name": "invite-workbench",
+  "version": "0.1.1",
+  "private": false,
+  "description": "本地优先的邀请函工作台：四步生成自包含 H5 邀请函，发布到腾讯云 COS，并自动生成微信分享卡片。",
+  "keywords": [
+    "invitation",
+    "invitation-maker",
+    "wechat-share",
+    "tencent-cos",
+    "electron",
+    "sqlite",
+    "local-first",
+    "restaurant"
+  ],
+  "author": "blueidt",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Atlas-SZ/invite-workbench.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Atlas-SZ/invite-workbench/issues"
+  },
+  "homepage": "https://github.com/Atlas-SZ/invite-workbench#readme",
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "desktop": "node scripts/launch-desktop.cjs",
+    "test": "node scripts/smoke-test.mjs",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "cos-nodejs-sdk-v5": "^3.0.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.blueidt.inviteworkbench",
+    "productName": "邀请函工作台",
+    "artifactName": "invite-workbench-${version}-${os}-${arch}.${ext}",
+    "asar": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "app.js",
+      "index.html",
+      "styles.css",
+      "server.mjs",
+      "db.mjs",
+      "share.mjs",
+      "assets/**/*",
+      "desktop/**/*",
+      "build/icon.png",
+      "seed/**/*",
+      "seed/.env.local",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.business",
+      "icon": "build/icon.png",
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "icon": "build/icon.png"
+    },
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}

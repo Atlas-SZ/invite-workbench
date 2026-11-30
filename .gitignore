@@ -1,0 +1,27 @@
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Runtime state: SQLite database, uploaded images, startup log.
+data/
+# Optional private demo workspace used by packaged "demo" builds.
+seed/
+
+node_modules/
+dist/
+
+# Private reference photos and design screenshots are not part of the MIT
+# source. Drop your own images into data/uploads (or upload them in the UI).
+assets/photo-*.jpg
+assets/source-*.png
+
+# Local handover material and scratch screenshots.
+handover/
+package-config.png
+.codex-*.png
+
+.DS_Store
+*.log
+.vscode/
+.idea/
