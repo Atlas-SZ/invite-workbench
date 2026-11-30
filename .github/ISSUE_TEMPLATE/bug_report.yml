@@ -1,0 +1,54 @@
+name: Bug 报告
+description: 报告一个可复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请先搜索已有 Issue，并**不要在截图或日志里暴露 COS 密钥、客人姓名、电话等敏感信息**。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 期望的结果与实际结果。
+      placeholder: 我点「生成并上传」后……
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开工作台
+        2. 填写……
+        3. 点击……
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 运行方式
+      options:
+        - npm start（浏览器）
+        - npm run desktop（Electron）
+        - 打包后的 macOS 应用
+        - 打包后的 Windows 应用
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 版本信息
+      description: Node 版本、操作系统、项目版本（package.json 或 Release 页）。
+      placeholder: Node 22.22.3 / macOS 15.1 / 0.1.1
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 终端输出、浏览器控制台，或已打码的截图。
+      render: shell
+    validations:
+      required: false

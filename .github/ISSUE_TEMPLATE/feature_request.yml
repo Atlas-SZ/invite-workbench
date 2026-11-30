@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提议一个新功能或改进
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述使用场景，而不是只给方案。
+      placeholder: 每次换店都要重新填一遍地址……
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你的想法
+      description: 希望它怎么工作？有替代方案也可以写。
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及部分
+      options:
+        - 邀请函编辑与预览
+        - 菜品 / 套餐管理
+        - 发布与 COS
+        - 分享卡片 / 二维码
+        - 桌面版与打包
+        - 文档与开发体验
+        - 其他
+    validations:
+      required: true

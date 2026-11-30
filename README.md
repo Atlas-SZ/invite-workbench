@@ -360,7 +360,7 @@ MIT licensed. UI is Chinese-only for now; the invitation output is plain HTML/CS
 
 ## 贡献
 
-欢迎 Issue 和 PR。提交前请读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `npm test` 通过、没有把密钥或本地数据带进提交。
+欢迎 Issue 和 PR。提交前请读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `npm test` 通过、没有把密钥或本地数据带进提交。参与本项目即表示同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
 如果这个项目对你有帮助，点个 Star 就是最好的支持。
 
