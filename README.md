@@ -1,3 +1,9 @@
+> **⚠️ Windows 7 兼容分支（legacy-win7）**
+>
+> 这个分支只为 **Windows 7 x64** 存在：Electron 22.3.27 / Chromium 108（2022 年），数据库从 `node:sqlite` 换成了 `sql.js`。
+> **默认不维护，不承诺安全更新，也不会同步主分支的新功能。**
+> Windows 10/11 与 macOS 请使用 [`main`](https://github.com/Atlas-SZ/invite-workbench) 分支。
+
 <div align="center">
 
 # 邀请函工作台
@@ -7,7 +13,7 @@
 把一份邀请函，从「改 HTML」变成「填四个步骤」。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2c6e61.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A522.5-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%E2%89%A516.17-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-15243b.svg)](#桌面版)
 [![CI](https://github.com/Atlas-SZ/invite-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/Atlas-SZ/invite-workbench/actions/workflows/ci.yml)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-cf8d3d.svg)](CONTRIBUTING.md)
@@ -48,7 +54,7 @@
 - **自动过期**：按「过期月数」同步 COS 生命周期规则，清理旧邀请函。
 - **发布进度**：上传时逐步显示压缩内联、分享卡、提交任务、COS 上传、过期规则、记录写入；失败会停在出错步骤并显示原因。
 - **发布记录**：客人、套餐、链接、过期时间写入 SQLite，可翻页查看和删除。
-- **本地优先**：SQLite（WAL）+ 本地上传目录；图片按内容哈希落盘，数据库保持轻量。
+- **本地优先**：SQLite（`sql.js` 内存库，写后导出）+ 本地上传目录；图片按内容哈希落盘，数据库保持轻量。
 - **桌面版**：Electron 壳内置本地服务，打包 macOS DMG/ZIP 与 Windows ZIP。
 
 ## 界面
@@ -71,7 +77,7 @@
 
 ## 快速开始
 
-**环境要求**：Node.js **22.5 或更高**（用到内置的 `node:sqlite`），npm。发布功能需要腾讯云 COS，编辑和预览不需要。
+**环境要求**：本分支源码运行需要 Node.js **16.17+**（数据库用 `sql.js`，不再依赖 `node:sqlite`），npm；打包运行时由 Electron 22 内置 Node 16。发布功能需要腾讯云 COS，编辑和预览不需要。
 
 ```bash
 git clone https://github.com/Atlas-SZ/invite-workbench.git
@@ -192,7 +198,7 @@ flowchart LR
 | --- | --- | --- |
 | 前端 | 原生 JavaScript + CSS | 无构建步骤、无框架；`app.js` 负责渲染与交互 |
 | 服务 | Node 内置 `http` | 单文件 API + 静态文件 + COS 发布 |
-| 存储 | `node:sqlite` | Node 22.5+ 内置，WAL 模式，零额外依赖 |
+| 存储 | `sql.js` | 纯 WASM SQLite，整库导出落盘；为 Electron 22 / Win7 兼容而替换 `node:sqlite` |
 | 对象存储 | `cos-nodejs-sdk-v5` | 上传、对象 ACL、生命周期 |
 | 二维码 | `qrcode` | 服务端输出 PNG，供分享卡片与页面使用 |
 | 桌面 | Electron | 主进程选空闲端口、拉起服务、加载本地页面 |
@@ -235,6 +241,21 @@ npm run dist:win  # Windows x64：ZIP
 - macOS 本地构建没有 Developer ID，`scripts/after-pack.cjs` 会做 ad-hoc 签名，首次打开若提示「无法验证开发者」，右键 → 打开。
 - Windows 包未签名，SmartScreen 可能提示，属正常现象；正式分发建议自备证书。
 - `asar` 关闭，因为服务端需要在运行时从磁盘读取 `server.mjs`。
+
+## Windows 7 兼容版
+
+本分支只提供 Windows 7 兼容包：
+
+```bash
+npm install
+npm run dist:win7   # dist/invite-workbench-0.1.5-win7.1-win-x64.zip
+```
+
+- 目标：**Windows 7 SP1 x64**。32 位 Win7 不在本分支的构建范围（Electron 22 虽然还有 ia32，但没有测试和提供）。
+- 运行时：Electron 22.3.27 / Chromium 108 / Node 16.17；打包后不需要安装 Node。
+- 数据库：`sql.js`（WebAssembly），保持原有 `data/workbench.db`、`uploads/` 布局。
+- 数据迁移：先在主版本应用中正常退出，确认 `workbench.db-wal` 为 0 字节，再复制整个 `data` 目录；未合并的 WAL 会被拒绝启动，避免静默丢数据。
+- 安全：Chromium 108 与 Windows 7 均已停止支持；只建议在本机内网使用，不要暴露服务端口。本分支不承诺后续更新。
 
 ## 项目结构
 
@@ -329,8 +350,11 @@ npm test         # 冒烟测试
 
 ## 常见问题
 
-**启动报 `node:sqlite` 相关错误？**  
-Node 版本低于 22.5。用 `node -v` 确认，升级 Node 后重装依赖。
+**启动报 sql.js / wasm 相关错误？**  
+确认 `node_modules/sql.js/dist/sql-wasm.wasm` 存在，并且 Node 版本不低于 16.17。打包版里这个文件位于 `resources/app/node_modules/sql.js/dist/`。
+
+**从主版本迁移数据时提示 WAL？**  
+`sql.js` 不能读取未合并的 WAL。先在主版本应用中打开数据并正常退出，确认 `workbench.db-wal` 为 0 字节，再复制整个 `data` 目录到 Win7 机器。
 
 **端口 4173 被占用？**  
 `PORT=4310 npm start`，或关掉占用端口的进程。
@@ -366,7 +390,7 @@ Node 版本低于 22.5。用 `node -v` 确认，升级 Node 后重装依赖。
 
 **Invite Workbench** is a local-first invitation builder for restaurants and private dining. Describe the venue, maintain a reusable dish/package library, fill in one guest's details, preview a mobile invitation, then publish a self-contained HTML page to Tencent Cloud COS together with a 1200×630 WeChat share card and QR code. Everything else stays on your machine in SQLite; only published pages leave it.
 
-Requires Node.js 22.5+ (built-in `node:sqlite`). Tencent COS credentials are needed only for publishing.
+Requires Node.js 16.17+ (this branch uses `sql.js` instead of `node:sqlite`). Tencent COS credentials are needed only for publishing.
 
 ```bash
 npm install

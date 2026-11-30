@@ -16,7 +16,7 @@ const port = Number(process.env.PORT || 4173);
 const dataDir = process.env.INVITE_DATA_DIR ? path.resolve(process.env.INVITE_DATA_DIR) : path.join(rootDir, "data");
 const envDir = process.env.INVITE_DATA_DIR ? dataDir : rootDir;
 const uploadsDir = path.join(dataDir, "uploads");
-let database = openDatabase(path.join(dataDir, "workbench.db"));
+let database = await openDatabase(path.join(dataDir, "workbench.db"));
 
 function logStartup(message) {
   try {
@@ -43,7 +43,7 @@ process.on("unhandledRejection", (reason) => {
 
 // A packaged build ships a demo workspace under seed/. Import it whenever the
 // local database is missing or empty, so a fresh install always opens with data.
-function seedWorkspaceIfEmpty() {
+async function seedWorkspaceIfEmpty() {
   const seedDatabase = path.join(rootDir, "seed", "workbench.db");
   if (!existsSync(seedDatabase)) {
     logStartup("no seed database bundled");
@@ -77,14 +77,14 @@ function seedWorkspaceIfEmpty() {
   const seedEnv = path.join(rootDir, "seed", ".env.local");
   const targetEnv = path.join(dataDir, ".env.local");
   if (existsSync(seedEnv) && !existsSync(targetEnv)) copyFileSync(seedEnv, targetEnv);
-  database = openDatabase(path.join(dataDir, "workbench.db"));
+  database = await openDatabase(path.join(dataDir, "workbench.db"));
   console.log("[seed] imported demo workspace into", dataDir);
   logStartup(`seeded demo workspace from ${seedDatabase}`);
 }
 
 // Tests and clean demos set INVITE_SKIP_SEED=1 so the bundled demo workspace
 // never leaks into a throwaway data directory.
-if (process.env.INVITE_SKIP_SEED !== "1") seedWorkspaceIfEmpty();
+if (process.env.INVITE_SKIP_SEED !== "1") await seedWorkspaceIfEmpty();
 logStartup(`server starting: dataDir=${dataDir} port=${port}`);
 
 loadEnvFile(path.join(envDir, ".env"));

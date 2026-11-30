@@ -61,53 +61,12 @@ function waitForServer(port, timeoutMs = 25000) {
   });
 }
 
-function databaseIsEmpty(dbPath) {
-  try {
-    const { DatabaseSync } = require("node:sqlite");
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    const row = db.prepare("SELECT COUNT(*) AS count FROM meta").get();
-    db.close();
-    return !row || Number(row.count) === 0;
-  } catch (error) {
-    // Never overwrite a database we cannot inspect.
-    return false;
-  }
-}
-
-// First launch of a packaged build copies the bundled demo workspace (database
-// and, for private builds, .env.local) into the writable userData directory.
-// An existing but empty database (created by an older build) is replaced too,
-// so upgrading from a build without demo data still shows the demo.
-function seedWorkspace(dataDir) {
-  const dbPath = path.join(dataDir, "workbench.db");
-  const hasDatabase = fs.existsSync(dbPath);
-  if (hasDatabase && !databaseIsEmpty(dbPath)) {
-    console.log("[seed] existing database kept");
-    return false;
-  }
-  const seedDir = path.join(appRoot, "seed");
-  if (!fs.existsSync(seedDir)) return false;
-  fs.mkdirSync(dataDir, { recursive: true });
-  if (hasDatabase) {
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.rmSync(`${dbPath}${suffix}`, { force: true });
-      } catch (error) {
-        // Ignore: the copy below will fail loudly if the file is still locked.
-      }
-    }
-  }
-  for (const entry of fs.readdirSync(seedDir)) {
-    fs.cpSync(path.join(seedDir, entry), path.join(dataDir, entry), { recursive: true, force: false });
-  }
-  console.log(`[seed] copied demo workspace to ${dataDir}`);
-  return true;
-}
+// Win7 legacy build: no node:sqlite here, and public packages do not bundle a
+// seed workspace. The server still supports seed/ if someone adds it manually.
 
 async function startServer() {
   const port = await freePort();
   const dir = dataDir();
-  if (app.isPackaged) seedWorkspace(dir);
   serverProcess = spawn(process.execPath, [path.join(appRoot, "server.mjs")], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT: String(port), INVITE_DATA_DIR: dir },
     stdio: ["ignore", "pipe", "pipe"]

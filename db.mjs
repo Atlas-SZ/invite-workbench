@@ -1,9 +1,14 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import initSqlJs from "sql.js";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const wasmDir = path.join(moduleDir, "node_modules", "sql.js", "dist");
+
+// sql.js keeps the database in memory and exports it back to disk after each
+// mutation. This replaces node:sqlite, which Electron 22 (Node 16) lacks.
 const SCHEMA = `
-  PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS meta (
@@ -69,16 +74,120 @@ const SCHEMA = `
 
 const META_KEYS = ["restaurant", "copy", "template", "guest", "settings", "activePackageId", "currentStep", "currentView", "menuFilter"];
 
-export function openDatabase(filePath) {
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  const db = new DatabaseSync(filePath);
-  db.exec(SCHEMA);
-  // Existing databases predate arrival_date; add it in place.
-  const columns = db.prepare("PRAGMA table_info(publish_records)").all().map((column) => column.name);
-  if (!columns.includes("arrival_date")) {
-    db.exec("ALTER TABLE publish_records ADD COLUMN arrival_date TEXT NOT NULL DEFAULT ''");
+let sqlModulePromise = null;
+
+function loadSqlModule() {
+  if (!sqlModulePromise) {
+    sqlModulePromise = initSqlJs({
+      locateFile: (file) => path.join(wasmDir, file)
+    });
   }
-  return db;
+  return sqlModulePromise;
+}
+
+class SqlStatement {
+  constructor(database, sql) {
+    this.database = database;
+    this.sql = sql;
+  }
+
+  all(...params) {
+    const statement = this.database.raw.prepare(this.sql);
+    try {
+      if (params.length) statement.bind(params);
+      const rows = [];
+      while (statement.step()) rows.push(statement.getAsObject());
+      return rows;
+    } finally {
+      statement.free();
+    }
+  }
+
+  get(...params) {
+    return this.all(...params)[0];
+  }
+
+  run(...params) {
+    const db = this.database.raw;
+    if (params.length) db.run(this.sql, params);
+    else db.run(this.sql);
+    const changes = db.getRowsModified();
+    let lastInsertRowid = 0;
+    const result = db.exec("SELECT last_insert_rowid() AS id");
+    if (result[0]?.values?.[0]) lastInsertRowid = Number(result[0].values[0][0]);
+    return { changes, lastInsertRowid };
+  }
+}
+
+class SqliteDatabase {
+  constructor(raw, filePath) {
+    this.raw = raw;
+    this.filePath = filePath;
+    this.closed = false;
+  }
+
+  prepare(sql) {
+    return new SqlStatement(this, sql);
+  }
+
+  exec(sql) {
+    this.raw.exec(sql);
+  }
+
+  // Export the in-memory database to disk. A temp file + rename keeps a crash
+  // from leaving a half-written database behind.
+  persist() {
+    if (this.closed) return;
+    const data = Buffer.from(this.raw.export());
+    const temporary = `${this.filePath}.tmp`;
+    writeFileSync(temporary, data);
+    try {
+      renameSync(temporary, this.filePath);
+    } catch (error) {
+      // Some Windows setups (antivirus/indexer holding the target) reject the
+      // replace-rename. Fall back to an in-place write rather than losing the
+      // save, then clean up the temp file.
+      writeFileSync(this.filePath, data);
+      try {
+        unlinkSync(temporary);
+      } catch (cleanupError) {
+        // Best effort.
+      }
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.persist();
+    this.raw.close();
+    this.closed = true;
+  }
+}
+
+export async function openDatabase(filePath) {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  const walPath = `${filePath}-wal`;
+  if (existsSync(walPath) && statSync(walPath).size > 0) {
+    // sql.js cannot replay a WAL. Refuse rather than silently dropping rows.
+    throw new Error("检测到未合并的 SQLite WAL 文件。请先在现代版应用中打开一次并正常退出，确认 workbench.db-wal 为 0 字节后再迁移到 Win7 版。");
+  }
+  const SQL = await loadSqlModule();
+  let raw;
+  if (existsSync(filePath)) {
+    const bytes = readFileSync(filePath);
+    raw = bytes.length ? new SQL.Database(new Uint8Array(bytes)) : new SQL.Database();
+  } else {
+    raw = new SQL.Database();
+  }
+  const database = new SqliteDatabase(raw, filePath);
+  database.exec(SCHEMA);
+  // Existing databases predate arrival_date; add it in place.
+  const columns = database.prepare("PRAGMA table_info(publish_records)").all().map((column) => column.name);
+  if (!columns.includes("arrival_date")) {
+    database.exec("ALTER TABLE publish_records ADD COLUMN arrival_date TEXT NOT NULL DEFAULT ''");
+  }
+  database.persist();
+  return database;
 }
 
 function readMeta(db, key, fallback) {
@@ -189,6 +298,7 @@ export function writeState(db, state) {
     });
 
     db.exec("COMMIT");
+    db.persist();
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -260,16 +370,19 @@ export function insertRecord(db, record) {
     String(record.expiresAt || ""),
     new Date().toISOString()
   );
+  db.persist();
   return Number(result.lastInsertRowid);
 }
 
 export function deleteRecord(db, id) {
   const result = db.prepare("DELETE FROM publish_records WHERE id = ?").run(Number(id));
+  db.persist();
   return Number(result.changes) > 0;
 }
 
 export function removeRecordByHash(db, hash) {
   db.prepare("DELETE FROM publish_records WHERE hash = ?").run(String(hash));
+  db.persist();
 }
 
 export function recordCount(db) {

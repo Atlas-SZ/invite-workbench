@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Node.js 22.5+（需要内置的 `node:sqlite`）
+- Node.js 16.17+（本分支用 `sql.js`，不依赖 `node:sqlite`）
 - macOS 或 Windows；macOS 打包需要 Xcode Command Line Tools
 
 ```bash

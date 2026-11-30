@@ -321,7 +321,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .oss-path strong { color: var(--ink-950); }
 .publish-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
-.preview-panel { position: sticky; top: 0; height: min(760px, calc(100dvh - 190px)); overflow: hidden; min-height: 0; padding: 18px; display: flex; flex-direction: column; border: 1px solid var(--ink-200); border-radius: 9px; background: #edeae4; box-shadow: var(--shadow-md); }
+.preview-panel { position: sticky; top: 0; height: min(760px, calc(100vh - 190px)); height: min(760px, calc(100dvh - 190px)); overflow: hidden; min-height: 0; padding: 18px; display: flex; flex-direction: column; border: 1px solid var(--ink-200); border-radius: 9px; background: #edeae4; box-shadow: var(--shadow-md); }
 .preview-panel-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 15px; }
 .preview-panel-head h2 { margin: 5px 0 0; font-size: 16px; letter-spacing: -.02em; }
 .preview-head-actions { display: flex; align-items: center; gap: 8px; }

@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## 0.1.5-win7.1 — 2026-11-30
+
+Windows 7 x64 兼容分支（仅此一版，默认不维护）。
+
+- 运行时降到 Electron 22.3.27（Chromium 108、Node 16.17），这是最后一个支持 Windows 7 的 Electron 版本。
+- `db.mjs` 从 `node:sqlite` 迁移到 `sql.js`（纯 WASM），写操作后整库导出落盘；保留原有状态、菜品、套餐与发布记录 API。
+- 桌面主进程移除 `node:sqlite` 读取逻辑；打包不再依赖原生模块。
+- 数据目录与主版本一致；迁移前需确保 `workbench.db-wal` 已合并。
+- 不包含安全更新、不保证与主分支同步；Windows 10/11 与 macOS 请使用 `main`。
+
 ## 0.1.5 — 2026-11-30
 
 可选菜单：套餐不再必选。
