@@ -103,6 +103,7 @@
   const state = hydrateState(null);
   state.modal = null;
   state.publishing = false;
+  state.publishProgress = null;
   state.saveTimer = null;
   state.cosStatus = null;
   state.ready = false;
@@ -872,7 +873,7 @@
 
   // The published HTML is opened from COS, so relative asset paths would 404.
   // Inline every same-origin image so the invitation is self-contained.
-  async function inlineLocalImages(html) {
+  async function inlineLocalImages(html, onProgress) {
     const sources = new Set();
     html.replace(/<img[^>]+src="([^"]+)"/g, (match, src) => {
       sources.add(src);
@@ -883,9 +884,15 @@
       return match;
     });
     const local = [...sources].filter((src) => src && !/^(data:|https?:|blob:)/i.test(src));
-    if (!local.length) return html;
+    if (!local.length) {
+      onProgress?.({ done: 0, total: 0 });
+      return html;
+    }
     const replacements = new Map();
     const failed = [];
+    let done = 0;
+    const total = local.length;
+    onProgress?.({ done, total });
     await Promise.all(local.map(async (src) => {
       try {
         const response = await fetch(src);
@@ -900,6 +907,9 @@
         replacements.set(src, optimized.dataUrl);
       } catch (error) {
         failed.push(src);
+      } finally {
+        done += 1;
+        onProgress?.({ done, total });
       }
     }));
     // A published page that still points at 127.0.0.1 is worse than a clear
@@ -1046,10 +1056,10 @@
     renderModal();
   }
 
-  async function buildInvitationHtml() {
+  async function buildInvitationHtml(onProgress) {
     const cloneNode = document.createElement("div");
     renderPhonePreview(cloneNode);
-    const body = await inlineLocalImages(cloneNode.innerHTML);
+    const body = await inlineLocalImages(cloneNode.innerHTML, onProgress);
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(state.copy.title || state.restaurant.name)}</title><style>
       body{margin:0;background:#f5f0e8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#1f2529}
       .invite-preview{max-width:520px;margin:0 auto;min-height:100vh;background:#f5f0e8}
@@ -1102,6 +1112,30 @@
     const root = $("#modal-root");
     if (!state.modal) {
       root.innerHTML = "";
+      return;
+    }
+    if (state.modal.type === "publish-progress") {
+      const progress = state.publishProgress;
+      if (!progress) {
+        root.innerHTML = "";
+        return;
+      }
+      const icons = { pending: "○", active: "●", done: "✓", skipped: "–", error: "×" };
+      const rows = progress.stages.map((stage) => {
+        const detail = stage.detail ? `<span class="publish-progress-detail">${escapeHtml(stage.detail)}</span>` : "";
+        return `<div class="publish-progress-row is-${stage.status}"><span class="publish-progress-icon" aria-hidden="true">${icons[stage.status] || "○"}</span><div><strong>${escapeHtml(stage.label)}</strong>${detail}</div></div>`;
+      }).join("");
+      const failed = Boolean(progress.error);
+      root.innerHTML = `<div class="modal-backdrop" ${failed ? 'data-action="close-modal"' : ""}><div class="modal publish-progress-modal" role="dialog" aria-modal="true" aria-label="发布进度" data-modal-shell>
+        <div class="modal-head"><h3>${failed ? "发布未完成" : "正在发布邀请函"}</h3>${failed ? '<button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' : ""}</div>
+        <div class="modal-body">
+          ${failed ? `<p class="publish-progress-error">${escapeHtml(progress.error)}</p>` : '<p class="field-hint">进度会随上传步骤更新，期间请不要关闭窗口。</p>'}
+          <div class="publish-progress-list">${rows}</div>
+          <p class="publish-progress-meta" data-publish-elapsed></p>
+        </div>
+        ${failed ? '<div class="modal-foot"><button class="button secondary" data-action="close-modal">关闭</button></div>' : ""}
+      </div></div>`;
+      updatePublishElapsed();
       return;
     }
     if (state.modal.type === "preview") {
@@ -1197,6 +1231,9 @@
   }
 
   function closeModal() {
+    // Uploads cannot be cancelled safely once COS calls are in flight; keep the
+    // progress window open until success or failure.
+    if (state.publishing && state.modal?.type === "publish-progress") return;
     state.modal = null;
     renderModal();
   }
@@ -1515,20 +1552,162 @@
     }
   }
 
+  const PUBLISH_STAGE_DEFS = [
+    { id: "inline", label: "压缩并内联图片" },
+    { id: "cover", label: "生成微信分享卡片" },
+    { id: "request", label: "提交发布任务" },
+    { id: "upload-cover", label: "上传分享卡片" },
+    { id: "upload-html", label: "上传邀请函 HTML" },
+    { id: "lifecycle", label: "配置自动过期规则" },
+    { id: "record", label: "保存发布记录" }
+  ];
+
+  let publishElapsedTimer = null;
+
+  function beginPublishProgress() {
+    state.publishProgress = {
+      stages: PUBLISH_STAGE_DEFS.map((stage) => ({ ...stage, status: "pending", detail: "" })),
+      error: "",
+      startedAt: Date.now()
+    };
+    state.modal = { type: "publish-progress" };
+    stopPublishTimer();
+    publishElapsedTimer = setInterval(updatePublishElapsed, 1000);
+    renderModal();
+  }
+
+  function stopPublishTimer() {
+    if (publishElapsedTimer) {
+      clearInterval(publishElapsedTimer);
+      publishElapsedTimer = null;
+    }
+  }
+
+  function updatePublishElapsed() {
+    const label = $("[data-publish-elapsed]");
+    if (!label || !state.publishProgress) return;
+    const seconds = Math.max(0, Math.round((Date.now() - state.publishProgress.startedAt) / 1000));
+    label.textContent = `已用时 ${seconds} 秒`;
+  }
+
+  function markPublishRequestSent() {
+    const stage = state.publishProgress?.stages.find((item) => item.id === "request");
+    if (!stage || stage.status !== "active") return;
+    stage.status = "done";
+    stage.detail = "本地服务已开始上传";
+    if (state.modal?.type === "publish-progress") renderModal();
+  }
+
+  function setPublishStage(id, status, detail = "") {
+    const stage = state.publishProgress?.stages.find((item) => item.id === id);
+    if (!stage) return;
+    stage.status = status;
+    if (detail) stage.detail = detail;
+    if (state.modal?.type === "publish-progress") renderModal();
+  }
+
+  // The publish endpoint streams one JSON event per line: stage start/done,
+  // then a final result or error. Reading the stream lets the modal follow the
+  // COS upload instead of showing an indefinite spinner.
+  async function streamPublish(payload, onEvent) {
+    let response;
+    try {
+      response = await fetch("/api/invitations/publish", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch (error) {
+      console.error("publish request failed", error);
+      throw new Error("本地服务未响应。请重启应用后重试；桌面版重启会自动恢复。");
+    }
+    if (!response.ok) {
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = {};
+      }
+      throw new Error(data.message || `发布请求失败（${response.status}）`);
+    }
+    if (!response.body) {
+      return await response.json();
+    }
+    // Older servers answered with a single JSON document; keep that path
+    // working when the page files and the running server are out of sync.
+    if (!(response.headers.get("content-type") || "").includes("application/x-ndjson")) {
+      return await response.json();
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result = null;
+    let failure = "";
+    const handleLine = (line) => {
+      if (!line.trim()) return;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch (error) {
+        return;
+      }
+      if (event.type === "result") {
+        result = event.payload;
+        return;
+      }
+      if (event.type === "error") {
+        failure = event.message || "发布失败";
+        return;
+      }
+      if (event.stage) {
+        onEvent?.(event);
+      }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        handleLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+      }
+    }
+    buffer += decoder.decode();
+    handleLine(buffer);
+    if (failure) throw new Error(failure);
+    if (!result) throw new Error("上传中断，请重试");
+    return result;
+  }
+
   async function publish() {
     if (state.publishing) return;
     state.publishing = true;
+    beginPublishProgress();
     renderStep();
     const configuredDomain = String(state.settings.domain || "").trim();
     const publicBaseUrl = configuredDomain && !configuredDomain.includes("invite.example.com") ? configuredDomain : state.settings.cosPublicBaseUrl;
     try {
-      const [{ hash, path }, html] = await Promise.all([resolvePublishPath(), buildInvitationHtml()]);
+      setPublishStage("inline", "active", "准备图片…");
+      const [{ hash, path }, html] = await Promise.all([
+        resolvePublishPath(),
+        buildInvitationHtml(({ done, total }) => {
+          if (!total) {
+            setPublishStage("inline", "done", "没有需要内联的图片");
+            return;
+          }
+          setPublishStage("inline", done >= total ? "done" : "active", `${done}/${total} 张图片`);
+        })
+      ]);
       const shareUrl = `${String(publicBaseUrl).replace(/\/$/, "")}/${path}`;
+      setPublishStage("cover", "active");
       let cover = "";
       try {
         cover = await generateShareCard(shareUrl);
+        setPublishStage("cover", "done", "1200×630");
       } catch (error) {
         cover = "";
+        setPublishStage("cover", "skipped", "卡片生成失败，将只上传邀请函");
       }
       // The server caps request bodies at 32 MB; fail with a readable message
       // here instead of letting an oversized POST die on the wire.
@@ -1551,26 +1730,30 @@
         dishes: getPackageDishes(menuPackage).map((item) => ({ name: item.name, price: String(item.price || "").trim() })),
         generatedAt: new Date().toLocaleString("zh-CN", { hour12: false })
       };
-      const result = await apiJson("/api/invitations/publish", {
-        method: "POST",
-        body: JSON.stringify({
-          bucket: state.settings.cosBucket,
-          region: state.settings.cosRegion,
-          publicBaseUrl,
-          prefix: state.settings.ossPrefix,
-          expiryMonths: state.settings.expiryMonths,
-          key: path,
-          html,
-          cover,
-          share: {
-            title: `${state.restaurant.name || "邀请函"} · ${state.copy.title || "诚邀您莅临"}`,
-            description: `到店 ${formatDateLong(state.guest.arrivalDate || state.guest.date)} ${state.guest.time || ""} · ${state.guest.partySize || ""}`.trim()
-          },
-          record
-        })
+      setPublishStage("request", "active", "等待本地服务响应…");
+      const result = await streamPublish({
+        bucket: state.settings.cosBucket,
+        region: state.settings.cosRegion,
+        publicBaseUrl,
+        prefix: state.settings.ossPrefix,
+        expiryMonths: state.settings.expiryMonths,
+        key: path,
+        html,
+        cover,
+        share: {
+          title: `${state.restaurant.name || "邀请函"} · ${state.copy.title || "诚邀您莅临"}`,
+          description: `到店 ${formatDateLong(state.guest.arrivalDate || state.guest.date)} ${state.guest.time || ""} · ${state.guest.partySize || ""}`.trim()
+        },
+        record
+      }, (event) => {
+        markPublishRequestSent();
+        setPublishStage(event.stage, event.status === "start" ? "active" : event.status, event.detail || "");
       });
+      markPublishRequestSent();
       const storedRecord = { ...record, url: result.url, expiresAt: result.expiresAt, cover, lifecycleOk: result.lifecycle ? result.lifecycle.ok !== false : true };
+      stopPublishTimer();
       state.publishing = false;
+      state.publishProgress = null;
       state.recordCount = Number.isFinite(result.recordCount) ? result.recordCount : state.recordCount + 1;
       state.latestRecord = { guest: storedRecord.guest, url: storedRecord.url, generatedAt: storedRecord.generatedAt, expiresAt: storedRecord.expiresAt };
       state.modal = { type: "publish-success", record: storedRecord };
@@ -1580,11 +1763,20 @@
       showToast("邀请函已上传到腾讯云 COS", "success");
     } catch (error) {
       state.publishing = false;
+      stopPublishTimer();
+      if (state.publishProgress) {
+        state.publishProgress.error = error.message || "发布失败";
+        // Prefer the running step; if the request failed before any server
+        // stage started, flag the next pending step so the failure has a home.
+        const failedStage = state.publishProgress.stages.find((stage) => stage.status === "active")
+          || state.publishProgress.stages.find((stage) => stage.status === "pending");
+        if (failedStage) failedStage.status = "error";
+      }
       renderStep();
-      showToast(error.message, "error");
+      if (state.modal?.type === "publish-progress") renderModal();
+      showToast(state.publishProgress?.error || "发布失败", "error");
     }
   }
-
   function copyUrl() {
     const record = state.modal?.record;
     if (!record) return;

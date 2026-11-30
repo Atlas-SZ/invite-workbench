@@ -149,6 +149,21 @@ function createCosClient() {
   return new COS(credentials);
 }
 
+const COS_ERROR_HINTS = {
+  NoSuchBucket: "存储桶不存在，请检查桶名和地域",
+  AccessDenied: "COS 拒绝访问，请检查密钥权限和桶策略",
+  SignatureDoesNotMatch: "密钥与存储桶不匹配，请检查 SecretId / SecretKey",
+  InvalidAccessKeyId: "SecretId 不存在或已失效",
+  SecretIdNotFound: "SecretId 不存在",
+  RequestTimeTooSkewed: "本机时间与 COS 服务器偏差过大，请校准系统时间"
+};
+
+function cosErrorMessage(error) {
+  const hint = COS_ERROR_HINTS[error?.code];
+  const detail = error?.message || "COS 请求失败";
+  return hint ? `${hint}（${error.code}）` : detail;
+}
+
 function cosCall(client, method, params) {
   return new Promise((resolve, reject) => {
     client[method](params, (error, data) => {
@@ -477,7 +492,7 @@ async function handleTest(req, res) {
     });
     json(res, 200, { ok: true, bucket: config.bucket, region: config.region, message: `COS 写入正常（测试对象：${probeKey}）` });
   } catch (error) {
-    json(res, 502, { ok: false, code: error.code || "COS_CONNECTION_FAILED", message: error.message || "COS 连接失败" });
+    json(res, 502, { ok: false, code: error.code || "COS_CONNECTION_FAILED", message: cosErrorMessage(error) });
   }
 }
 
@@ -507,6 +522,19 @@ async function handlePublish(req, res) {
     json(res, 503, { ok: false, code: "COS_NOT_CONFIGURED", message: "请先在 .env.local 配置 TENCENT_SECRET_ID 和 TENCENT_SECRET_KEY" });
     return;
   }
+  // Publish progress is streamed as newline-delimited JSON so the UI can show
+  // each COS step instead of waiting for the final response. Validation
+  // failures above still return a normal JSON error.
+  res.writeHead(200, {
+    "content-type": "application/x-ndjson; charset=utf-8",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no"
+  });
+  res.on("error", () => {});
+  const emit = (event) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`${JSON.stringify(event)}\n`);
+  };
   try {
     const url = publicUrl(config.publicBaseUrl, key);
     const expiryLabel = expiresAt(config.expiryMonths);
@@ -514,6 +542,7 @@ async function handlePublish(req, res) {
     let coverUrl = "";
     const coverData = /^data:image\/(?:png|jpe?g);base64,(.+)$/i.exec(String(body.cover || ""));
     if (coverData) {
+      emit({ stage: "upload-cover", status: "start" });
       const coverKey = key.replace(/\.html$/i, ".jpg");
       await cosCall(client, "putObject", {
         Bucket: config.bucket,
@@ -524,6 +553,9 @@ async function handlePublish(req, res) {
         ContentType: "image/jpeg"
       });
       coverUrl = publicUrl(config.publicBaseUrl, coverKey);
+      emit({ stage: "upload-cover", status: "done", detail: "已上传" });
+    } else {
+      emit({ stage: "upload-cover", status: "skipped", detail: "没有生成分享卡片" });
     }
 
     const share = body.share && typeof body.share === "object" ? body.share : {};
@@ -534,6 +566,7 @@ async function handlePublish(req, res) {
       description: share.description || ""
     });
 
+    emit({ stage: "upload-html", status: "start" });
     await cosCall(client, "putObject", {
       Bucket: config.bucket,
       Region: config.region,
@@ -545,31 +578,45 @@ async function handlePublish(req, res) {
         "invite-expires-at": expiryLabel
       }
     });
+    emit({ stage: "upload-html", status: "done", detail: "已上传" });
+
     // The publishing key may lack lifecycle permissions; that must not fail
     // an upload that already succeeded.
+    emit({ stage: "lifecycle", status: "start" });
     let lifecycle;
     try {
       lifecycle = await ensureLifecycleRule(client, config);
+      emit({ stage: "lifecycle", status: "done", detail: "过期规则已同步" });
     } catch (error) {
       lifecycle = { ok: false, code: error.code || "LIFECYCLE_FAILED", message: error.message || "生命周期规则未更新" };
+      emit({ stage: "lifecycle", status: "skipped", detail: "过期规则未更新（密钥缺少生命周期权限）" });
     }
     const record = body.record && typeof body.record === "object" ? body.record : null;
     if (record) {
+      emit({ stage: "record", status: "start" });
       const storedRecord = { ...record, key, url, expiresAt: expiryLabel };
       removeRecordByHash(database, String(storedRecord.hash || ""));
       insertRecord(database, storedRecord);
+      emit({ stage: "record", status: "done", detail: "已记录" });
+    } else {
+      emit({ stage: "record", status: "skipped" });
     }
-    json(res, 200, {
-      ok: true,
-      url,
-      key,
-      coverUrl,
-      expiresAt: expiryLabel,
-      recordCount: recordCount(database),
-      lifecycle
+    emit({
+      type: "result",
+      payload: {
+        ok: true,
+        url,
+        key,
+        coverUrl,
+        expiresAt: expiryLabel,
+        recordCount: recordCount(database),
+        lifecycle
+      }
     });
+    res.end();
   } catch (error) {
-    json(res, 502, { ok: false, code: error.code || "COS_UPLOAD_FAILED", message: error.message || "COS 上传失败" });
+    emit({ type: "error", ok: false, code: error.code || "COS_UPLOAD_FAILED", message: cosErrorMessage(error) });
+    res.end();
   }
 }
 
