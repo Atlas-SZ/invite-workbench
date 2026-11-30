@@ -54,6 +54,7 @@ body {
 
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
+button:disabled { opacity: .45; cursor: not-allowed; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [contenteditable="true"]:focus-visible {
   outline: 2px solid var(--saffron-600);
   outline-offset: 2px;
@@ -280,7 +281,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .template-option strong { display: block; font-size: 11px; }
 .template-option span { display: block; margin-top: 3px; color: var(--ink-500); font-size: 10px; line-height: 1.45; }
 
-.guest-layout { display: grid; grid-template-columns: minmax(0, 1fr) 252px; gap: 16px; }
+.guest-layout { display: grid; grid-template-columns: minmax(0, 1fr) 252px; gap: 16px; align-items: start; }
+.extra-dish-panel { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ink-200); }
+.extra-dish-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.extra-dish-head > div { flex: 1 1 auto; min-width: 0; }
+.extra-dish-head strong { display: block; font-size: 12px; }
+.extra-dish-head .field-hint { margin-top: 3px; }
+.extra-dish-list { max-height: 260px; overflow-y: auto; padding: 2px 12px; border: 1px solid var(--ink-200); border-radius: 6px; background: #fff; }
+.extra-dish-group { padding: 8px 0; border-bottom: 1px solid var(--ink-100); }
+.extra-dish-group:last-child { border-bottom: 0; }
+.extra-dish-category { display: block; margin-bottom: 3px; color: var(--ink-500); font-size: 10px; letter-spacing: .08em; }
+.extra-dish-row { display: flex; align-items: center; gap: 8px; min-height: 30px; color: var(--ink-800); font-size: 12px; cursor: pointer; }
+.extra-dish-row input { accent-color: var(--jade-700); }
+.extra-dish-name { flex: 1 1 auto; }
+.extra-dish-price { color: var(--ink-500); font-size: 11px; white-space: nowrap; }
+.extra-dish-row.is-included { color: var(--ink-500); cursor: default; }
+.extra-dish-row.is-included .extra-dish-price { color: var(--jade-700); }
+.extra-dish-summary { margin: 10px 0 0; color: var(--ink-500); font-size: 11px; }
 .guest-side-card { padding: 18px; border-radius: 8px; background: var(--ink-950); color: #f5f6f8; }
 .guest-side-card .eyebrow { color: #e1b574; }
 .guest-side-card h3 { margin: 8px 0 7px; font-family: "Playfair Display", "Songti SC", serif; font-size: 22px; font-weight: 500; letter-spacing: -.02em; }
@@ -480,6 +497,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .topbar-actions { width: 100%; justify-content: flex-end; }
   .stepper { overflow-x: auto; grid-template-columns: repeat(4, minmax(120px, 1fr)); }
   .form-grid, .copy-layout, .guest-layout, .drawer-preview-grid { grid-template-columns: 1fr; }
+  .extra-dish-head { flex-direction: column; }
+  .extra-dish-list { max-height: 220px; }
   .menu-list { overflow-x: auto; }
   .menu-list-head, .menu-row { min-width: 780px; }
   .section-heading { flex-direction: column; }

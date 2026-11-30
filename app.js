@@ -70,7 +70,8 @@
       partySize: "",
       table: "",
       note: "",
-      packageId: 1
+      packageId: 1,
+      dishIds: []
     },
     template: "classic",
     settings: {
@@ -271,7 +272,16 @@
 
     const packageIds = hydrated.menuPackages.map((menuPackage) => menuPackage.id);
     if (!packageIds.includes(Number(hydrated.activePackageId))) hydrated.activePackageId = packageIds[0];
-    if (!packageIds.includes(Number(hydrated.guest.packageId))) hydrated.guest.packageId = packageIds[0];
+    // packageId 0 means "no package": a guest can get an a-la-carte menu, a
+    // package plus extra dishes, or no menu at all.
+    const guestPackageId = Number(hydrated.guest.packageId);
+    if (!Number.isFinite(guestPackageId) || (guestPackageId !== 0 && !packageIds.includes(guestPackageId))) {
+      hydrated.guest.packageId = packageIds[0] ?? 0;
+    }
+    const knownDishIds = new Set(hydrated.dishes.map((dish) => dish.id));
+    hydrated.guest.dishIds = Array.isArray(hydrated.guest.dishIds)
+      ? [...new Set(hydrated.guest.dishIds.map(Number).filter((id) => knownDishIds.has(id)))]
+      : [];
     return hydrated;
   }
 
@@ -285,7 +295,25 @@
   }
 
   function getGuestMenuPackage() {
-    return getMenuPackage(state.guest.packageId) || getActiveMenuPackage();
+    const packageId = Number(state.guest.packageId);
+    return packageId ? getMenuPackage(packageId) : null;
+  }
+
+  // The menu shown on an invitation is the package (if any) plus the dishes
+  // picked for this guest. Both are optional; an empty result is valid.
+  function getGuestMenuDishes() {
+    const menuPackage = getGuestMenuPackage();
+    const seen = new Set();
+    const dishes = [];
+    const push = (id) => {
+      const dish = getDish(id);
+      if (!dish || seen.has(Number(dish.id))) return;
+      seen.add(Number(dish.id));
+      dishes.push(dish);
+    };
+    (menuPackage?.dishIds || []).forEach(push);
+    (Array.isArray(state.guest.dishIds) ? state.guest.dishIds : []).forEach(push);
+    return dishes;
   }
 
   function getDish(id) {
@@ -543,7 +571,7 @@
         : `<p class="package-dish-empty">这个套餐还没有菜品</p>`;
       return `<article class="package-manage-card"><div class="package-card-top"><div><span class="package-label">套餐</span><h3>${escapeHtml(menuPackage.name)}</h3></div><div class="package-card-meta"><span class="package-count">${dishes.length} 道菜</span><span class="package-price ${packagePrice ? "" : "is-empty"}">${packagePrice ? `套餐价 ${escapeHtml(packagePrice)}` : "套餐价未设置"}</span></div></div><p class="package-card-description">${escapeHtml(menuPackage.description || "还没有填写套餐说明")}</p>${dishList}<div class="package-card-actions"><button class="button secondary small" data-action="edit-package" data-package-id="${menuPackage.id}">编辑套餐</button><button class="button secondary small" data-action="go-dishes" data-package-id="${menuPackage.id}">查看菜品库</button>${state.menuPackages.length > 1 ? `<button class="button ghost small danger-text" data-action="delete-package" data-package-id="${menuPackage.id}">删除套餐</button>` : ""}</div></article>`;
     }).join("");
-    return `<div class="section-heading"><div><span class="eyebrow">PACKAGE MANAGEMENT</span><h2>套餐管理</h2><p>套餐价按整桌计算，菜品单价单独维护；这里的清单就是客人会看到的菜单。</p></div><div class="section-actions"><button class="button primary" data-action="new-package">＋ 新增套餐</button></div></div><div class="package-manage-grid">${packageCards}</div>${renderPager({ total: totalPackages, page: packagePage, pages: packagePages, countLabel: `共 ${totalPackages} 个套餐`, attribute: "data-package-page" })}`;
+    return `<div class="section-heading"><div><span class="eyebrow">PACKAGE MANAGEMENT</span><h2>套餐管理</h2><p>套餐是可选模板：客人实际看到的菜单 = 套餐 + 加点，或者只选单点。套餐价按整桌计算，菜品单价单独维护。</p></div><div class="section-actions"><button class="button primary" data-action="new-package">＋ 新增套餐</button></div></div><div class="package-manage-grid">${packageCards}</div>${renderPager({ total: totalPackages, page: packagePage, pages: packagePages, countLabel: `共 ${totalPackages} 个套餐`, attribute: "data-package-page" })}`;
   }
 
   function renderPager({ total, page, pages, countLabel, attribute }) {
@@ -609,12 +637,73 @@
   function renderGuestStep() {
     const guest = state.guest;
     const selectedPackage = getGuestMenuPackage();
-    const packageOptions = state.menuPackages.map((menuPackage) => {
-      const packagePrice = String(menuPackage.price || "").trim();
-      return `<option value="${menuPackage.id}" ${menuPackage.id === selectedPackage.id ? "selected" : ""}>${escapeHtml(menuPackage.name)} · ${getPackageDishes(menuPackage).length} 道菜${packagePrice ? ` · ${escapeHtml(packagePrice)}` : ""}</option>`;
+    const selectedPackageId = selectedPackage ? Number(selectedPackage.id) : 0;
+    const packageOptions = [
+      `<option value="0" ${selectedPackageId ? "" : "selected"}>不选套餐 · 仅单点 / 无菜单</option>`,
+      ...state.menuPackages.map((menuPackage) => {
+        const packagePrice = String(menuPackage.price || "").trim();
+        return `<option value="${menuPackage.id}" ${Number(menuPackage.id) === selectedPackageId ? "selected" : ""}>${escapeHtml(menuPackage.name)} · ${getPackageDishes(menuPackage).length} 道菜${packagePrice ? ` · ${escapeHtml(packagePrice)}` : ""}</option>`;
+      })
+    ].join("");
+    const menuDishes = getGuestMenuDishes();
+    const included = new Set(getPackageDishes(selectedPackage).map((dish) => Number(dish.id)));
+    const extraCount = menuDishes.filter((dish) => !included.has(Number(dish.id))).length;
+    const dishSummary = menuDishes.length
+      ? (selectedPackage ? `${menuDishes.length} 道${extraCount ? ` · 加点 ${extraCount}` : ""}` : `${menuDishes.length} 道单点`)
+      : "无菜品";
+    return `<div class="section-heading"><div><span class="eyebrow">STEP 03 / GUEST DETAILS</span><h2>客人信息</h2><p>填写本次邀请的具体信息；套餐和菜品都是可选的，生成后仍可以返回修改。</p></div><div class="section-actions"><button class="button primary" data-action="next-step">查看预览</button></div></div>
+      <div class="guest-layout"><div class="form-card"><div class="form-grid">${field("guest.name", "客人姓名", { required: true })}${field("guest.partySize", "用餐人数")}${field("guest.date", "预约日期", { type: "date", required: true })}${field("guest.arrivalDate", "到店日期", { type: "date", required: true, hint: "客人实际到店用餐的日期，可以和预约日期不同" })}${field("guest.time", "到店时间", { type: "time", required: true })}${field("guest.table", "包房 / 座位")}${field("guest.note", "备注", { type: "textarea", full: true, placeholder: "例如：请从前台报您的姓名入场" })}<div class="field full"><label>本次邀请套餐</label><select data-bind="guest.packageId">${packageOptions}</select><span class="field-hint">可选。不选套餐也可以只勾选单点菜品；套餐同样可以加点。</span></div></div>${renderExtraDishPicker(selectedPackage)}</div><aside class="guest-side-card"><span class="eyebrow">INVITATION SNAPSHOT</span><h3 data-summary="guest-name">${escapeHtml(guest.name || "待填写客人")}</h3><p>这份信息会同时显示在手机邀请函和发布记录中。</p><div class="guest-side-list"><div><span>套餐</span><strong data-summary="package">${selectedPackage ? escapeHtml(selectedPackage.name) : "无套餐"}</strong></div><div><span>菜品</span><strong data-summary="dishCount">${escapeHtml(dishSummary)}</strong></div><div><span>预约日期</span><strong data-summary="date">${formatDateLong(guest.date)}</strong></div><div><span>到店日期</span><strong data-summary="arrivalDate">${formatDateLong(guest.arrivalDate || guest.date)}</strong></div><div><span>到店时间</span><strong data-summary="time">${escapeHtml(guest.time || "待填写")}</strong></div><div><span>人数</span><strong data-summary="partySize">${escapeHtml(guest.partySize || "待填写")}</strong></div><div><span>座位</span><strong data-summary="table">${escapeHtml(guest.table || "待安排")}</strong></div></div></aside></div>`;
+  }
+
+  function extraDishSelection() {
+    const menuPackage = getGuestMenuPackage();
+    const included = new Set(getPackageDishes(menuPackage).map((dish) => Number(dish.id)));
+    const dishes = getGuestMenuDishes();
+    return {
+      included,
+      dishes,
+      extras: dishes.filter((dish) => !included.has(Number(dish.id))).length
+    };
+  }
+
+  function renderExtraDishPicker(menuPackage) {
+    const included = new Set(getPackageDishes(menuPackage).map((dish) => Number(dish.id)));
+    const selected = new Set((state.guest.dishIds || []).map(Number));
+    const categories = [];
+    state.dishes.forEach((dish) => {
+      const category = dish.category || "未分类";
+      if (!categories.includes(category)) categories.push(category);
+    });
+    const groups = categories.map((category) => {
+      const dishes = state.dishes.filter((dish) => (dish.category || "未分类") === category);
+      const rows = dishes.map((dish) => {
+        const isIncluded = included.has(Number(dish.id));
+        const checked = isIncluded || selected.has(Number(dish.id));
+        return `<label class="extra-dish-row ${isIncluded ? "is-included" : ""}"><input type="checkbox" data-extra-dish="${dish.id}" ${checked ? "checked" : ""} ${isIncluded ? "disabled" : ""} /><span class="extra-dish-name">${escapeHtml(dish.name)}</span><span class="extra-dish-price">${isIncluded ? "套餐内" : escapeHtml(dish.price || "")}</span></label>`;
+      }).join("");
+      return `<div class="extra-dish-group"><span class="extra-dish-category">${escapeHtml(category)}</span>${rows}</div>`;
     }).join("");
-    return `<div class="section-heading"><div><span class="eyebrow">STEP 03 / GUEST DETAILS</span><h2>客人信息</h2><p>填写本次邀请的具体信息，生成后仍可以返回修改。</p></div><div class="section-actions"><button class="button primary" data-action="next-step">查看预览</button></div></div>
-      <div class="guest-layout"><div class="form-card"><div class="form-grid">${field("guest.name", "客人姓名", { required: true })}${field("guest.partySize", "用餐人数")}${field("guest.date", "预约日期", { type: "date", required: true })}${field("guest.arrivalDate", "到店日期", { type: "date", required: true, hint: "客人实际到店用餐的日期，可以和预约日期不同" })}${field("guest.time", "到店时间", { type: "time", required: true })}${field("guest.table", "包房 / 座位")}${field("guest.note", "备注", { type: "textarea", full: true, placeholder: "例如：请从前台报您的姓名入场" })}<div class="field full"><label>本次邀请套餐 <span class="required">*</span></label><select data-bind="guest.packageId">${packageOptions}</select><span class="field-hint">客人打开邀请函时，只会看到这里选择的套餐。</span></div></div></div><aside class="guest-side-card"><span class="eyebrow">INVITATION SNAPSHOT</span><h3 data-summary="guest-name">${escapeHtml(guest.name || "待填写客人")}</h3><p>这份信息会同时显示在手机邀请函和发布记录中。</p><div class="guest-side-list"><div><span>套餐</span><strong data-summary="package">${escapeHtml(selectedPackage.name)}</strong></div><div><span>预约日期</span><strong data-summary="date">${formatDateLong(guest.date)}</strong></div><div><span>到店日期</span><strong data-summary="arrivalDate">${formatDateLong(guest.arrivalDate || guest.date)}</strong></div><div><span>到店时间</span><strong data-summary="time">${escapeHtml(guest.time || "待填写")}</strong></div><div><span>人数</span><strong data-summary="partySize">${escapeHtml(guest.partySize || "待填写")}</strong></div><div><span>座位</span><strong data-summary="table">${escapeHtml(guest.table || "待安排")}</strong></div></div></aside></div>`;
+    const { dishes, extras } = extraDishSelection();
+    const summary = dishes.length
+      ? (menuPackage ? `已选 ${dishes.length} 道菜${extras ? `，其中加点 ${extras} 道` : ""}` : `已选 ${dishes.length} 道单点菜品`)
+      : "未选菜品，将生成不带菜单的邀请函";
+    return `<div class="extra-dish-panel">
+      <div class="extra-dish-head"><div><strong>加点 / 单点菜品</strong><span class="field-hint">套餐内菜品自动包含；不选套餐时只显示勾选项。都不选也可以直接发布。</span></div><button class="button ghost small" data-action="clear-extra-dishes" ${extras ? "" : "disabled"}>清空加点</button></div>
+      ${state.dishes.length ? `<div class="extra-dish-list">${groups}</div>` : `<div class="menu-empty">菜品库还是空的，先在「菜品管理」里添加菜品。</div>`}
+      <p class="extra-dish-summary">${escapeHtml(summary)}</p>
+    </div>`;
+  }
+
+  function updateExtraDishSummary() {
+    const summary = $(".extra-dish-summary");
+    if (!summary) return;
+    const { dishes, extras } = extraDishSelection();
+    const menuPackage = getGuestMenuPackage();
+    summary.textContent = dishes.length
+      ? (menuPackage ? `已选 ${dishes.length} 道菜${extras ? `，其中加点 ${extras} 道` : ""}` : `已选 ${dishes.length} 道单点菜品`)
+      : "未选菜品，将生成不带菜单的邀请函";
+    const clearButton = $('[data-action="clear-extra-dishes"]');
+    if (clearButton) clearButton.disabled = extras === 0;
   }
 
   function renderPublishStep() {
@@ -628,7 +717,7 @@
     const warningBlock = cosReady
       ? ""
       : `<div class="publish-status is-warning"><span class="status-dot"></span><div><strong>还差一步：COS 凭证未配置</strong><span>先在「工作台设置」里填写 SecretId 与 SecretKey，否则无法上传。</span></div></div>`;
-    return `<div class="section-heading"><div><span class="eyebrow">STEP 04 / REVIEW & PUBLISH</span><h2>预览并发布</h2><p>确认邀请函与所选套餐后生成独立 HTML，发布到配置的腾讯云 COS 路径。</p></div><div class="section-actions"><button class="button secondary" data-action="share-card">分享卡片</button><button class="button secondary" data-action="open-preview">放大预览</button></div></div>
+    return `<div class="section-heading"><div><span class="eyebrow">STEP 04 / REVIEW & PUBLISH</span><h2>预览并发布</h2><p>确认邀请函与所选菜单后生成独立 HTML，发布到配置的腾讯云 COS 路径。</p></div><div class="section-actions"><button class="button secondary" data-action="share-card">分享卡片</button><button class="button secondary" data-action="open-preview">放大预览</button></div></div>
       <div class="publish-card">${warningBlock}<div class="oss-box"><label>固定发布路径</label><div class="oss-path"><strong>${escapeHtml(publicBaseUrl)}</strong>/<span data-publish-path>${escapeHtml(path || "正在生成文件名…")}</span></div><label style="margin-top:12px">COS 上传状态</label><div class="oss-path">${escapeHtml(statusText)}</div><label style="margin-top:12px">自动过期</label><div class="oss-path">发布后 ${Number(state.settings.expiryMonths) || 6} 个月 · ${expiry}</div></div><div class="publish-actions"><button class="button secondary" data-action="prev-step">返回修改</button>${cosReady ? "" : `<button class="button secondary" data-action="go-settings">去配置 COS</button>`}<button class="button gold" data-action="publish" ${state.publishing || !cosReady ? "disabled" : ""}>${state.publishing ? "正在生成并上传…" : "生成并上传"}</button></div></div>`;
   }
 
@@ -657,11 +746,11 @@
       const arrival = [record.arrivalDate || record.date, record.time].filter(Boolean).join(" ");
       const when = arrival ? `到店 ${arrival}` : "";
       const meta = [booked, when, record.partySize].filter(Boolean).join(" · ") || "未记录预约信息";
-      const price = record.packagePrice ? `套餐价 ${record.packagePrice}` : "套餐价未设置";
       const dishCount = Number(record.dishCount) || 0;
+      const price = record.packagePrice ? `套餐价 ${record.packagePrice}` : (dishCount ? "单点" : "无菜单");
       const fileName = record.hash ? `${record.hash}.html` : "旧记录";
       const dishSummary = (record.dishes || []).map((dish) => `${dish.name}${dish.price ? ` ${dish.price}` : ""}`).join("、");
-      return `<div class="history-row"><div class="history-cell"><strong>${escapeHtml(record.guest || "未命名客人")}</strong><span>${escapeHtml(meta)}</span></div><div class="history-cell" title="${escapeHtml(dishSummary || "未记录菜品")}"><strong>${escapeHtml(record.packageName || "未记录套餐")}</strong><span>${escapeHtml(price)} · ${dishCount} 道菜</span></div><span>${escapeHtml(record.generatedAt || "—")}</span><span>${escapeHtml(record.expiresAt || "—")}</span><div class="history-cell history-file"><code title="${escapeHtml(record.key || fileName)}">${escapeHtml(fileName)}</code><a href="${escapeHtml(record.url)}" target="_blank" rel="noreferrer">打开 ↗</a></div><div class="history-cell history-actions"><button class="row-action danger" data-delete-record="${record.id}" aria-label="删除记录">×</button></div></div>`;
+      return `<div class="history-row"><div class="history-cell"><strong>${escapeHtml(record.guest || "未命名客人")}</strong><span>${escapeHtml(meta)}</span></div><div class="history-cell" title="${escapeHtml(dishSummary || "未记录菜品")}"><strong>${escapeHtml(record.packageName || (dishCount ? "单点菜品" : "无菜单"))}</strong><span>${escapeHtml(price)}${dishCount ? ` · ${dishCount} 道菜` : ""}</span></div><span>${escapeHtml(record.generatedAt || "—")}</span><span>${escapeHtml(record.expiresAt || "—")}</span><div class="history-cell history-file"><code title="${escapeHtml(record.key || fileName)}">${escapeHtml(fileName)}</code><a href="${escapeHtml(record.url)}" target="_blank" rel="noreferrer">打开 ↗</a></div><div class="history-cell history-actions"><button class="row-action danger" data-delete-record="${record.id}" aria-label="删除记录">×</button></div></div>`;
     }).join("");
 
     let pager = "";
@@ -697,6 +786,13 @@
     const secretIdConfigured = status && !status.missing?.includes("TENCENT_SECRET_ID");
     const secretKeyConfigured = status && !status.missing?.includes("TENCENT_SECRET_KEY");
     return `<div class="section-heading"><div><span class="eyebrow">WORKSPACE SETTINGS</span><h2>工作台设置</h2><p>品牌、店铺和发布配置都集中在这里；换一家店只需要改这一页。</p></div><div class="section-actions"><button class="button secondary" data-action="test-oss">测试 COS 连接</button><button class="button primary" data-action="save-settings">保存设置</button></div></div><div class="form-card"><h3 class="card-title">品牌与工作区</h3><p class="field-hint">这些内容会出现在侧栏、浏览器标题、邀请函和分享卡片里。</p><div class="form-grid">${field("restaurant.name", "餐厅名称", { required: true, hint: "侧栏、邀请函和分享卡片的主标题" })}${field("restaurant.branch", "分店 / 门店", { hint: "显示在餐厅名称下方" })}${field("settings.appName", "系统名称", { hint: "侧栏品牌名与浏览器标题" })}${field("settings.appTagline", "品牌副标", { hint: "侧栏品牌名下方，例如 LOCAL PUBLISHER" })}${field("settings.appMark", "品牌标记", { hint: "侧栏左上角方块里的单字，例如 食 / 茶 / 酒" })}${field("settings.workspaceLabel", "工作区标签", { hint: "接在分店后面，例如 本地项目；留空只显示分店" })}${field("settings.operatorName", "操作员姓名", { hint: "侧栏左下角显示；留空显示「管理员」" })}${field("settings.operatorRole", "操作员角色")}</div></div><div class="form-card"><h3 class="card-title">发布配置</h3><div class="form-grid">${field("settings.domain", "访问域名", { required: true, hint: "邀请函对外展示的域名，可填自定义域名或 COS 默认域名" })}${field("settings.ossPrefix", "COS 固定目录", { required: true, hint: "例如 invitations" })}${field("settings.expiryMonths", "过期月数", { type: "number", hint: "会同步配置 COS 生命周期" })}${field("settings.cosBucket", "COS 存储桶", { required: true, hint: "例如 your-bucket-1250000000" })}${field("settings.cosRegion", "COS 地域", { required: true, hint: "例如 ap-shanghai" })}${field("settings.cosPublicBaseUrl", "COS 访问域名", { required: true, hint: "存储桶访问域名或自定义 CDN 域名" })}</div></div><div class="form-card"><h3 class="card-title">COS 访问密钥</h3><p class="field-hint">COS 连接需要 SecretId 和 SecretKey 两项密钥，首次配置请同时填写。填写后可点保存设置，也可以直接测试 COS 连接。</p><div class="form-grid"><div class="field"><label for="cos-secret-id">SecretId</label><input id="cos-secret-id" type="password" autocomplete="new-password" placeholder="${secretIdConfigured ? "已配置，留空则保持不变" : "输入腾讯云 SecretId"}" data-credential="secretId" /></div><div class="field"><label for="cos-secret-key">SecretKey</label><input id="cos-secret-key" type="password" autocomplete="new-password" placeholder="${secretKeyConfigured ? "已配置，留空则保持不变" : "输入腾讯云 SecretKey"}" data-credential="secretKey" /></div></div></div><div class="form-card"><h3 class="card-title">COS 连接状态</h3><p id="cos-status" class="field-hint" style="font-size:12px;line-height:1.8">${escapeHtml(statusMessage)}</p></div>`;
+  }
+
+  function renderGuestStepKeepingScroll() {
+    const grid = $(".content-grid");
+    const scrollTop = grid ? grid.scrollTop : 0;
+    renderStep();
+    if (grid) grid.scrollTop = scrollTop;
   }
 
   function renderStep() {
@@ -764,7 +860,12 @@
   }
 
   function updateGuestSummary() {
-    const mappings = { "guest-name": state.guest.name || "待填写客人", package: getGuestMenuPackage().name, date: formatDateLong(state.guest.date), arrivalDate: formatDateLong(state.guest.arrivalDate || state.guest.date), time: state.guest.time || "待填写", partySize: state.guest.partySize || "待填写", table: state.guest.table || "待安排" };
+    const menuPackage = getGuestMenuPackage();
+    const { dishes, extras } = extraDishSelection();
+    const dishLabel = dishes.length
+      ? (menuPackage ? `${dishes.length} 道${extras ? ` · 加点 ${extras}` : ""}` : `${dishes.length} 道单点`)
+      : "无菜品";
+    const mappings = { "guest-name": state.guest.name || "待填写客人", package: menuPackage ? menuPackage.name : "无套餐", dishCount: dishLabel, date: formatDateLong(state.guest.date), arrivalDate: formatDateLong(state.guest.arrivalDate || state.guest.date), time: state.guest.time || "待填写", partySize: state.guest.partySize || "待填写", table: state.guest.table || "待安排" };
     Object.entries(mappings).forEach(([key, value]) => {
       const node = $(`[data-summary="${key}"]`);
       if (node) node.textContent = value;
@@ -776,9 +877,14 @@
     if (!node) return;
     const { restaurant, guest, copy } = state;
     const selectedPackage = getGuestMenuPackage();
-    const menu = getPackageDishes(selectedPackage);
-    const packagePrice = String(selectedPackage.price || "").trim();
-    const packagePriceMarkup = packagePrice ? `<span class="invite-package-price">套餐价 ${escapeHtml(packagePrice)} · 含 ${menu.length} 道菜</span>` : "";
+    const menu = getGuestMenuDishes();
+    const includedIds = new Set(getPackageDishes(selectedPackage).map((dish) => Number(dish.id)));
+    const includedCount = includedIds.size;
+    const extraCount = menu.filter((dish) => !includedIds.has(Number(dish.id))).length;
+    const packagePrice = String(selectedPackage?.price || "").trim();
+    const packagePriceMarkup = packagePrice
+      ? `<span class="invite-package-price">套餐价 ${escapeHtml(packagePrice)}${includedCount ? ` · 套餐内 ${includedCount} 道` : ""}${extraCount ? ` · 加点 ${extraCount} 道` : ""}</span>`
+      : "";
     const logo = restaurant.logo ? `<img class="invite-logo" src="${escapeHtml(restaurant.logo)}" alt="店铺 Logo" />` : "";
     const mapUrl = getMapUrl(restaurant);
     const environmentGallery = restaurant.environmentImages.map((src, index) => `<img src="${escapeHtml(src)}" alt="酒店环境图片 ${index + 1}" />`).join("");
@@ -788,7 +894,7 @@
     const generalPhone = restaurant.phone && restaurant.phone !== contactPhone
       ? `<div class="invite-contact"><span>酒店总机</span><a href="tel:${escapeHtml(restaurant.phone)}">${escapeHtml(restaurant.phone)}</a></div>`
       : "";
-    node.innerHTML = `<div class="invite-preview template-${state.template}" style="${backgroundStyle}"><section class="invite-hero">${restaurant.heroImage ? `<img class="invite-hero-image" src="${escapeHtml(restaurant.heroImage)}" alt="" />` : ""}${logo}<span class="invite-hero-kicker">SPECIAL INVITATION · ${escapeHtml(guest.arrivalDate || guest.date || "DATE")}</span><h3>${escapeHtml(restaurant.name || "酒店 / 场地名称")}</h3><p>${escapeHtml(restaurant.branch || "分店 / 场地")} · ${escapeHtml(copy.title || "诚邀您莅临")}</p></section><section class="invite-section"><h4 class="invite-greeting">${escapeHtml(copy.greeting || `尊敬的「${guest.name || "贵宾"}」您好！`)}</h4><div class="invite-copy">${sanitizeHtml(copy.bodyHtml || "<p>诚邀您莅临，期待与您相聚。</p>")}</div><div class="invite-details"><div class="invite-detail"><span>预约日期</span><strong>${escapeHtml(formatDateLong(guest.date))}</strong></div><div class="invite-detail"><span>到店日期</span><strong>${escapeHtml(formatDateLong(guest.arrivalDate || guest.date))}</strong></div><div class="invite-detail"><span>到店时间</span><strong>${escapeHtml(guest.time || "待填写")}</strong></div><div class="invite-detail"><span>用餐人数</span><strong>${escapeHtml(guest.partySize || "待填写")}</strong></div><div class="invite-detail"><span>包房 / 座位</span><strong>${escapeHtml(guest.table || "待安排")}</strong></div>${guest.note ? `<div class="invite-divider"></div><div class="invite-detail"><span>备注</span><strong>${escapeHtml(guest.note)}</strong></div>` : ""}</div></section>${environmentGallery ? `<section class="invite-section invite-environment"><h4 class="invite-menu-title">酒店环境</h4><div class="invite-environment-gallery">${environmentGallery}</div></section>` : ""}<section class="invite-section"><h4 class="invite-menu-title">${escapeHtml(selectedPackage.name)} · 为您准备的菜单${packagePriceMarkup}</h4>${menu.length ? menu.map((item) => { const itemPrice = String(item.price || "").trim(); const itemPriceLabel = itemPrice ? `${packagePrice ? "单点 " : ""}${itemPrice}` : ""; const itemImage = item.image ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" />` : ""; return `<div class="invite-menu-item">${itemImage}<div><strong>${escapeHtml(item.name)}${itemPriceLabel ? ` <span class="invite-menu-price">${escapeHtml(itemPriceLabel)}</span>` : ""}</strong><p>${escapeHtml(item.description || stripHtml(item.contentHtml))}</p></div></div>`; }).join("") : `<div class="invite-menu-empty">这个套餐还没有菜品。</div>`}</section><section class="invite-location"><h4>到店地址</h4><p>${escapeHtml(restaurant.address || "地址待填写")}<br />${escapeHtml(restaurant.metro || "交通说明待填写")}</p><a class="invite-map-link" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer">在高德地图中查看 ↗</a><div class="invite-contact"><span>${escapeHtml(restaurant.contactTitle || "联系人")} · ${escapeHtml(contactName)}</span><a href="tel:${escapeHtml(contactPhone || "")}">${escapeHtml(contactPhone || "电话待填写")}</a></div>${generalPhone}</section><div class="invite-footer">${escapeHtml(copy.closing || "期待与您相聚")}<br />${escapeHtml(restaurant.name || "邀请函")}</div></div>`;
+    node.innerHTML = `<div class="invite-preview template-${state.template}" style="${backgroundStyle}"><section class="invite-hero">${restaurant.heroImage ? `<img class="invite-hero-image" src="${escapeHtml(restaurant.heroImage)}" alt="" />` : ""}${logo}<span class="invite-hero-kicker">SPECIAL INVITATION · ${escapeHtml(guest.arrivalDate || guest.date || "DATE")}</span><h3>${escapeHtml(restaurant.name || "酒店 / 场地名称")}</h3><p>${escapeHtml(restaurant.branch || "分店 / 场地")} · ${escapeHtml(copy.title || "诚邀您莅临")}</p></section><section class="invite-section"><h4 class="invite-greeting">${escapeHtml(copy.greeting || `尊敬的「${guest.name || "贵宾"}」您好！`)}</h4><div class="invite-copy">${sanitizeHtml(copy.bodyHtml || "<p>诚邀您莅临，期待与您相聚。</p>")}</div><div class="invite-details"><div class="invite-detail"><span>预约日期</span><strong>${escapeHtml(formatDateLong(guest.date))}</strong></div><div class="invite-detail"><span>到店日期</span><strong>${escapeHtml(formatDateLong(guest.arrivalDate || guest.date))}</strong></div><div class="invite-detail"><span>到店时间</span><strong>${escapeHtml(guest.time || "待填写")}</strong></div><div class="invite-detail"><span>用餐人数</span><strong>${escapeHtml(guest.partySize || "待填写")}</strong></div><div class="invite-detail"><span>包房 / 座位</span><strong>${escapeHtml(guest.table || "待安排")}</strong></div>${guest.note ? `<div class="invite-divider"></div><div class="invite-detail"><span>备注</span><strong>${escapeHtml(guest.note)}</strong></div>` : ""}</div></section>${environmentGallery ? `<section class="invite-section invite-environment"><h4 class="invite-menu-title">酒店环境</h4><div class="invite-environment-gallery">${environmentGallery}</div></section>` : ""}${menu.length ? `<section class="invite-section"><h4 class="invite-menu-title">${escapeHtml(selectedPackage ? selectedPackage.name + " · 为您准备的菜单" : "为您准备的菜单")}${packagePriceMarkup}</h4>${menu.map((item) => { const itemPrice = String(item.price || "").trim(); const inPackage = includedIds.has(Number(item.id)); const itemPriceLabel = itemPrice ? `${inPackage ? "" : selectedPackage ? "加点 " : "单点 "}${itemPrice}` : ""; const itemImage = item.image ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" />` : ""; return `<div class="invite-menu-item">${itemImage}<div><strong>${escapeHtml(item.name)}${itemPriceLabel ? ` <span class="invite-menu-price">${escapeHtml(itemPriceLabel)}</span>` : ""}</strong><p>${escapeHtml(item.description || stripHtml(item.contentHtml))}</p></div></div>`; }).join("")}</section>` : ""}<section class="invite-location"><h4>到店地址</h4><p>${escapeHtml(restaurant.address || "地址待填写")}<br />${escapeHtml(restaurant.metro || "交通说明待填写")}</p><a class="invite-map-link" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer">在高德地图中查看 ↗</a><div class="invite-contact"><span>${escapeHtml(restaurant.contactTitle || "联系人")} · ${escapeHtml(contactName)}</span><a href="tel:${escapeHtml(contactPhone || "")}">${escapeHtml(contactPhone || "电话待填写")}</a></div>${generalPhone}</section><div class="invite-footer">${escapeHtml(copy.closing || "期待与您相聚")}<br />${escapeHtml(restaurant.name || "邀请函")}</div></div>`;
   }
 
   function getMapUrl(restaurant) {
@@ -817,15 +923,22 @@
 
   function invitationIdentity() {
     const menuPackage = getGuestMenuPackage();
-    return [
+    const parts = [
       state.guest.name || "",
       state.guest.date || "",
       state.guest.arrivalDate || state.guest.date || "",
       state.guest.time || "",
       state.guest.partySize || "",
       state.guest.table || "",
-      menuPackage ? menuPackage.id : ""
-    ].join("|");
+      menuPackage ? menuPackage.id : 0
+    ];
+    // Only append dish ids when some are selected, so invitations published
+    // before a-la-carte support keep their existing hash and link.
+    const extraIds = [...new Set((state.guest.dishIds || []).map(Number))]
+      .filter((id) => id && getDish(id))
+      .sort((a, b) => a - b);
+    if (extraIds.length) parts.push(extraIds.join(","));
+    return parts.join("|");
   }
 
   function fallbackHash(value) {
@@ -1418,6 +1531,11 @@
         state.copy.greeting = `尊敬的「${guestName}」您好！`;
       }
     }
+    if (path === "guest.packageId") {
+      saveAndRefreshPreview();
+      renderGuestStepKeepingScroll();
+      return;
+    }
     saveAndRefreshPreview();
     updateGuestSummary();
   }
@@ -1715,6 +1833,12 @@
         throw new Error("邀请函内容仍然超过 28 MB，请减少图片数量或尺寸后再发布");
       }
       const menuPackage = getGuestMenuPackage();
+      const menuDishes = getGuestMenuDishes();
+      const includedIds = new Set(getPackageDishes(menuPackage).map((dish) => Number(dish.id)));
+      const extraCount = menuDishes.filter((dish) => !includedIds.has(Number(dish.id))).length;
+      const packageName = menuPackage
+        ? `${menuPackage.name}${extraCount ? ` · 加点 ${extraCount} 道` : ""}`
+        : (menuDishes.length ? "单点菜品" : "");
       const record = {
         hash,
         key: path,
@@ -1724,10 +1848,10 @@
         time: state.guest.time || "",
         partySize: state.guest.partySize || "",
         table: state.guest.table || "",
-        packageName: menuPackage?.name || "",
+        packageName,
         packagePrice: String(menuPackage?.price || "").trim(),
-        dishCount: menuPackage ? getPackageDishes(menuPackage).length : 0,
-        dishes: getPackageDishes(menuPackage).map((item) => ({ name: item.name, price: String(item.price || "").trim() })),
+        dishCount: menuDishes.length,
+        dishes: menuDishes.map((item) => ({ name: item.name, price: String(item.price || "").trim() })),
         generatedAt: new Date().toLocaleString("zh-CN", { hour12: false })
       };
       setPublishStage("request", "active", "等待本地服务响应…");
@@ -1923,7 +2047,7 @@
       if (window.confirm(`确定删除「${packageToDelete.name}」吗？菜品会保留在菜品库里。`)) {
         state.menuPackages = state.menuPackages.filter((menuPackage) => menuPackage.id !== packageToDelete.id);
         if (state.activePackageId === packageToDelete.id) state.activePackageId = state.menuPackages[0].id;
-        if (state.guest.packageId === packageToDelete.id) state.guest.packageId = state.menuPackages[0].id;
+        if (state.guest.packageId === packageToDelete.id) state.guest.packageId = 0;
         saveAndRefreshPreview();
         renderStep();
         showToast("套餐已删除");
@@ -1946,6 +2070,7 @@
         state.menuPackages.forEach((menuPackage) => {
           menuPackage.dishIds = (menuPackage.dishIds || []).filter((id) => id !== dish.id);
         });
+        state.guest.dishIds = (state.guest.dishIds || []).filter((id) => id !== dish.id);
         saveAndRefreshPreview();
         renderStep();
         showToast("菜品已删除");
@@ -2022,6 +2147,12 @@
       deleteCategory(Number(target.dataset.categoryIndex));
       return;
     }
+    if (action === "clear-extra-dishes") {
+      state.guest.dishIds = [];
+      saveAndRefreshPreview();
+      renderGuestStepKeepingScroll();
+      return;
+    }
     if (action === "clear-upload") {
       const kind = target.dataset.uploadKind;
       if (kind === "logo") state.restaurant.logo = "";
@@ -2087,6 +2218,17 @@
     if (target.matches("input[type=file][data-upload-input]")) {
       handleUpload(target.dataset.uploadInput, target.files);
       target.value = "";
+      return;
+    }
+    if (target.matches("input[data-extra-dish]")) {
+      const id = Number(target.dataset.extraDish);
+      const selected = new Set((state.guest.dishIds || []).map(Number));
+      if (target.checked) selected.add(id);
+      else selected.delete(id);
+      state.guest.dishIds = [...selected];
+      saveAndRefreshPreview();
+      updateGuestSummary();
+      updateExtraDishSummary();
       return;
     }
     if (target.matches("[data-bind]")) updateStateFromBinding(target);

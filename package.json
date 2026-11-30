@@ -1,6 +1,6 @@
 {
   "name": "invite-workbench",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": false,
   "description": "本地优先的邀请函工作台：四步生成自包含 H5 邀请函，发布到腾讯云 COS，并自动生成微信分享卡片。",
   "keywords": [
