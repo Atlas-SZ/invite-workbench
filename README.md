@@ -9,6 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2c6e61.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.5-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-15243b.svg)](#桌面版)
+[![CI](https://github.com/Atlas-SZ/invite-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/Atlas-SZ/invite-workbench/actions/workflows/ci.yml)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-cf8d3d.svg)](CONTRIBUTING.md)
 
 [功能](#功能) · [快速开始](#快速开始) · [配置-COS](#配置腾讯云-cos) · [架构](#架构) · [API](#http-api) · [FAQ](#常见问题)
