@@ -893,7 +893,11 @@
           failed.push(src);
           return;
         }
-        replacements.set(src, await readFile(await response.blob()));
+        const dataUrl = await readFile(await response.blob());
+        // Existing uploads may predate upload-time compression; shrink them
+        // while inlining so the published payload stays reasonable.
+        const optimized = await compressImageDataUrl(dataUrl, { maxEdge: 1600 });
+        replacements.set(src, optimized.dataUrl);
       } catch (error) {
         failed.push(src);
       }
@@ -1278,17 +1282,72 @@
     });
   }
 
-  async function uploadImage(file) {
-    const dataUrl = await readFile(file);
-    const result = await apiJson("/api/uploads", { method: "POST", body: JSON.stringify({ data: dataUrl }) });
-    return result.path;
+  // Phone photos are routinely 8–12 MB each. Base64 adds another third, so a
+  // few originals would blow past the publish body limit. Downscale on upload
+  // and again when inlining, and let the canvas re-encode strip EXIF metadata.
+  const IMAGE_MAX_EDGE = { logo: 512, hero: 1600, share: 1600, background: 1920, environment: 1600, "menu-modal": 1280 };
+
+  function dataUrlBytes(dataUrl) {
+    const base64 = String(dataUrl).split(",")[1] || "";
+    return Math.round((base64.length * 3) / 4);
+  }
+
+  function canvasHasTransparency(context, width, height) {
+    try {
+      const { data } = context.getImageData(0, 0, width, height);
+      for (let index = 3; index < data.length; index += 4 * 5) {
+        if (data[index] < 250) return true;
+      }
+    } catch (error) {
+      // Treat an unreadable canvas as opaque; JPEG output is still valid.
+    }
+    return false;
+  }
+
+  async function compressImageDataUrl(dataUrl, { maxEdge = 1600, quality = 0.82 } = {}) {
+    const originalBytes = dataUrlBytes(dataUrl);
+    const mime = (/^data:(image\/[a-z0-9.+-]+);base64,/i.exec(dataUrl) || [])[1]?.toLowerCase() || "";
+    try {
+      if (!mime || !/^image\/(?:png|jpe?g|webp)$/.test(mime)) {
+        return { dataUrl, bytes: originalBytes, changed: false };
+      }
+      const image = await loadImage(dataUrl);
+      const longest = Math.max(image.naturalWidth || 0, image.naturalHeight || 0);
+      if (!longest) return { dataUrl, bytes: originalBytes, changed: false };
+      const scale = Math.min(1, maxEdge / longest);
+      if (scale === 1 && originalBytes < 600 * 1024) return { dataUrl, bytes: originalBytes, changed: false };
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) return { dataUrl, bytes: originalBytes, changed: false };
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // JPEG has no alpha channel, so only PNG/WebP need the pixel scan.
+      const keepAlpha = mime !== "image/jpeg" && canvasHasTransparency(context, canvas.width, canvas.height);
+      const output = canvas.toDataURL(keepAlpha ? "image/png" : "image/jpeg", quality);
+      const bytes = dataUrlBytes(output);
+      if (bytes >= originalBytes) return { dataUrl, bytes: originalBytes, changed: false };
+      return { dataUrl: output, bytes, changed: true };
+    } catch (error) {
+      console.warn("image compression skipped", error);
+      return { dataUrl, bytes: originalBytes, changed: false };
+    }
+  }
+
+  async function uploadImage(file, kind) {
+    const original = await readFile(file);
+    const optimized = await compressImageDataUrl(original, { maxEdge: IMAGE_MAX_EDGE[kind] || 1600 });
+    const result = await apiJson("/api/uploads", { method: "POST", body: JSON.stringify({ data: optimized.dataUrl }) });
+    return { path: result.path, originalBytes: file.size, bytes: optimized.bytes, changed: optimized.changed };
   }
 
   async function handleUpload(kind, files) {
     const images = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
     if (!images.length) return;
     try {
-      const data = await Promise.all(images.map(uploadImage));
+      const uploaded = await Promise.all(images.map((file) => uploadImage(file, kind)));
+      const data = uploaded.map((item) => item.path);
+      const savedBytes = uploaded.reduce((total, item) => total + Math.max(0, item.originalBytes - item.bytes), 0);
       if (kind === "logo") state.restaurant.logo = data[0];
       if (kind === "hero") state.restaurant.heroImage = data[0];
       if (kind === "background") state.restaurant.backgroundImage = data[0];
@@ -1300,7 +1359,12 @@
       if (kind === "menu-modal") renderModal();
       else renderStep();
       renderPhonePreview();
-      showToast(`已添加 ${data.length} 张图片`, "success");
+      showToast(
+        savedBytes > 32 * 1024
+          ? `已添加 ${data.length} 张图片，压缩后节省 ${formatBytes(savedBytes)}`
+          : `已添加 ${data.length} 张图片`,
+        "success"
+      );
     } catch (error) {
       showToast("图片读取失败，请换一张图片重试", "error");
     }
@@ -1465,6 +1529,11 @@
         cover = await generateShareCard(shareUrl);
       } catch (error) {
         cover = "";
+      }
+      // The server caps request bodies at 32 MB; fail with a readable message
+      // here instead of letting an oversized POST die on the wire.
+      if (html.length + cover.length > 28 * 1024 * 1024) {
+        throw new Error("邀请函内容仍然超过 28 MB，请减少图片数量或尺寸后再发布");
       }
       const menuPackage = getGuestMenuPackage();
       const record = {
@@ -1969,7 +2038,7 @@
   }
 
   if (new URLSearchParams(location.search).has("debug")) {
-    window.__inviteDebug = { buildInvitationHtml, inlineLocalImages, renderModal, renderStep, state, saveStateNow, loadRecords };
+    window.__inviteDebug = { buildInvitationHtml, inlineLocalImages, compressImageDataUrl, renderModal, renderStep, state, saveStateNow, loadRecords };
   }
 
   boot();
