@@ -9,6 +9,27 @@ const appRoot = path.join(__dirname, "..");
 let serverProcess = null;
 let mainWindow = null;
 let serverPort = null;
+let quitting = false;
+let restartTimer = null;
+let restarting = false;
+
+// Packaged builds keep their database and uploads in userData; development
+// runs against the repository's data directory so both share the same state.
+function dataDir() {
+  return app.isPackaged ? path.join(app.getPath("userData"), "data") : path.join(appRoot, "data");
+}
+
+// Keep a small crash/restart trail next to the database. Window console output
+// is invisible in a packaged build, so this file is the only postmortem.
+function logServer(message) {
+  try {
+    const dir = dataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "server.log"), `[${new Date().toISOString()}] ${message}\n`);
+  } catch (error) {
+    // Logging is best effort.
+  }
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -85,23 +106,67 @@ function seedWorkspace(dataDir) {
 
 async function startServer() {
   const port = await freePort();
-  // Packaged builds keep their database and uploads in userData; development
-  // runs against the repository's data directory so both share the same state.
-  const dataDir = app.isPackaged ? path.join(app.getPath("userData"), "data") : path.join(appRoot, "data");
-  if (app.isPackaged) seedWorkspace(dataDir);
+  const dir = dataDir();
+  if (app.isPackaged) seedWorkspace(dir);
   serverProcess = spawn(process.execPath, [path.join(appRoot, "server.mjs")], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT: String(port), INVITE_DATA_DIR: dataDir },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT: String(port), INVITE_DATA_DIR: dir },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  serverProcess.stdout.on("data", (chunk) => console.log(`[server] ${String(chunk).trim()}`));
-  serverProcess.stderr.on("data", (chunk) => console.error(`[server] ${String(chunk).trim()}`));
-  serverProcess.on("exit", (code) => {
-    console.log(`[server] exited with ${code}`);
-    serverProcess = null;
+  const child = serverProcess;
+  child.stdout.on("data", (chunk) => {
+    const line = String(chunk).trim();
+    console.log(`[server] ${line}`);
+    logServer(`[stdout] ${line}`);
   });
-  await waitForServer(port);
+  child.stderr.on("data", (chunk) => {
+    const line = String(chunk).trim();
+    console.error(`[server] ${line}`);
+    logServer(`[stderr] ${line}`);
+  });
+  child.on("exit", (code, signal) => {
+    console.log(`[server] exited with ${code} (${signal})`);
+    logServer(`server exited code=${code} signal=${signal}`);
+    if (serverProcess === child) serverProcess = null;
+    if (!quitting) scheduleRestart();
+  });
+  try {
+    await waitForServer(port);
+  } catch (error) {
+    logServer(`server did not become ready: ${error.message}`);
+    if (serverProcess === child) {
+      child.kill();
+      serverProcess = null;
+    }
+    throw error;
+  }
   serverPort = port;
+  logServer(`server ready on 127.0.0.1:${port}`);
   return port;
+}
+
+// The UI holds its own copy of the state, so a dead server is invisible until
+// the next save or publish. Restart it, then reload the page onto the new port.
+function scheduleRestart() {
+  if (quitting || restartTimer || restarting) return;
+  restartTimer = setTimeout(async () => {
+    restartTimer = null;
+    restarting = true;
+    let port;
+    try {
+      port = await startServer();
+    } catch (error) {
+      logServer(`server restart failed: ${error.message}`);
+      restarting = false;
+      scheduleRestart();
+      return;
+    }
+    restarting = false;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.loadURL(`http://127.0.0.1:${port}/`).catch((error) => {
+        logServer(`window reload after restart failed: ${error.message}`);
+      });
+    }
+  }, 800);
 }
 
 function createWindow(port) {
@@ -158,6 +223,7 @@ if (!gotLock) {
       const port = await startServer();
       createWindow(port);
     } catch (error) {
+      quitting = true;
       dialog.showErrorBox("启动失败", String(error?.message || error));
       stopServer();
       app.quit();
@@ -169,9 +235,21 @@ if (!gotLock) {
   });
 
   app.on("window-all-closed", () => {
+    quitting = true;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
     stopServer();
     app.quit();
   });
 
-  app.on("before-quit", stopServer);
+  app.on("before-quit", () => {
+    quitting = true;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    stopServer();
+  });
 }

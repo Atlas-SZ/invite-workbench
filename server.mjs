@@ -27,6 +27,20 @@ function logStartup(message) {
   }
 }
 
+// A local file that disappears or becomes unreadable (Windows file locks,
+// antivirus, permissions) must never take the whole server down: a crash here
+// used to leave the open UI pointing at a dead service, which surfaced as a
+// bare "Failed to fetch" on the next action.
+process.on("uncaughtException", (error) => {
+  console.error("[uncaught]", error);
+  logStartup(`uncaughtException: ${error?.stack || error}`);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[unhandled]", reason);
+  logStartup(`unhandledRejection: ${reason?.stack || reason}`);
+});
+
 // A packaged build ships a demo workspace under seed/. Import it whenever the
 // local database is missing or empty, so a fresh install always opens with data.
 function seedWorkspaceIfEmpty() {
@@ -255,6 +269,35 @@ async function handleUpload(req, res) {
   json(res, 200, { ok: true, path: materialized });
 }
 
+// Streams a file only after it opened successfully. Attaching an error handler
+// and destroying the stream when the response goes away keeps a locked or
+// deleted file from crashing the process.
+function sendFile(res, filePath, headers) {
+  const stream = createReadStream(filePath);
+  let settled = false;
+  stream.once("open", () => {
+    if (res.writableEnded || res.destroyed) {
+      stream.destroy();
+      return;
+    }
+    settled = true;
+    res.writeHead(200, headers);
+    stream.pipe(res);
+  });
+  stream.on("error", (error) => {
+    logStartup(`file read failed: ${filePath} (${error.code || error.message})`);
+    if (settled || res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  });
+  res.on("close", () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+}
+
 async function serveUpload(req, res, pathname) {
   const name = safeUploadName(decodeURIComponent(pathname.slice("/uploads/".length)));
   if (!name) {
@@ -266,8 +309,10 @@ async function serveUpload(req, res, pathname) {
   try {
     const fileStat = await stat(filePath);
     if (!fileStat.isFile()) throw new Error("Not a file");
-    res.writeHead(200, { "content-type": mimeTypes[path.extname(filePath)] || "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" });
-    createReadStream(filePath).pipe(res);
+    sendFile(res, filePath, {
+      "content-type": mimeTypes[path.extname(filePath)] || "application/octet-stream",
+      "cache-control": "public, max-age=31536000, immutable"
+    });
   } catch (error) {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not found");
@@ -549,8 +594,10 @@ async function serveStatic(req, res, pathname) {
   try {
     const fileStat = await stat(filePath);
     if (!fileStat.isFile()) throw new Error("Not a file");
-    res.writeHead(200, { "content-type": mimeTypes[path.extname(filePath)] || "application/octet-stream", "cache-control": "no-store" });
-    createReadStream(filePath).pipe(res);
+    sendFile(res, filePath, {
+      "content-type": mimeTypes[path.extname(filePath)] || "application/octet-stream",
+      "cache-control": "no-store"
+    });
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not found");

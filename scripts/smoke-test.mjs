@@ -3,7 +3,7 @@
 // exercises the state API and the render paths that do not need COS access.
 // Run with: npm test
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,10 +98,24 @@ async function main() {
   const traversal = await fetch(`${base}/uploads/..%2f..%2fpackage.json`);
   assert(traversal.status === 404 || traversal.status === 403, "upload path traversal should be blocked");
 
+  // A locked or unreadable upload must not take the server down. This used to
+  // crash the process on an unhandled read-stream error.
+  const uploadsDir = path.join(dataDir, "uploads");
+  await mkdir(uploadsDir, { recursive: true });
+  const lockedPath = path.join(uploadsDir, "locked.txt");
+  await writeFile(lockedPath, "locked");
+  await chmod(lockedPath, 0o000);
+  const locked = await fetch(`${base}/uploads/locked.txt`);
+  await locked.text();
+  assert([200, 404, 500].includes(locked.status), `unreadable upload returned ${locked.status}`);
+  assert((await fetch(`${base}/api/state`)).ok, "server died while serving an unreadable upload");
+  await chmod(lockedPath, 0o600);
+
   console.log("✓ state round-trips through SQLite");
   console.log("✓ index, records and QR endpoints respond");
   console.log("✓ missing COS credentials are reported, not guessed");
   console.log("✓ path traversal on /uploads is blocked");
+  console.log("✓ an unreadable upload does not kill the server");
   console.log("smoke test passed");
 }
 

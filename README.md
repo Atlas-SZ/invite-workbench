@@ -225,6 +225,7 @@ npm run dist:win  # Windows x64：ZIP
 
 产物在 `dist/`。打包版把数据库和图片放在系统用户数据目录，升级应用不会丢数据。
 
+- 本地服务意外退出时，主进程会自动重启服务并重新加载窗口；服务日志在数据目录的 `server.log`。
 - macOS 本地构建没有 Developer ID，`scripts/after-pack.cjs` 会做 ad-hoc 签名，首次打开若提示「无法验证开发者」，右键 → 打开。
 - Windows 包未签名，SmartScreen 可能提示，属正常现象；正式分发建议自备证书。
 - `asar` 关闭，因为服务端需要在运行时从磁盘读取 `server.mjs`。
@@ -330,6 +331,9 @@ Node 版本低于 22.5。用 `node -v` 确认，升级 Node 后重装依赖。
 
 **测试 COS 连接失败？**  
 按顺序检查：桶名是否带 APPID 后缀、地域是否与桶一致、域名是否可访问、密钥是否有 `cos:PutObject` 权限、桶策略是否允许匿名读对象。报错里的 COS 错误码通常能直接定位问题。
+
+**点「生成并上传」提示 `Failed to fetch`？**  
+这不是 COS 报错，而是页面连不上本地 Node 服务。0.1.2 起，读取上传图片失败不会再让服务退出，桌面版也会自动重启服务并刷新页面。仍然出现时，重启应用，并查看数据目录下的 `server.log` 与 `startup.log`（Windows 为 `%APPDATA%\invite-workbench\data\`，macOS 为 `~/Library/Application Support/invite-workbench/data/`）；常见诱因是图片被其他程序占用、被杀毒软件锁定，或磁盘权限变化。
 
 **发布成功但链接打不开？**  
 多半是 `COS_PUBLIC_BASE_URL` 与对象实际域名不一致，或桶/对象不是公有读。先在 COS 控制台直接打开对象确认。

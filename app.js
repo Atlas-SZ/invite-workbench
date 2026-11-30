@@ -1319,7 +1319,15 @@
   }
 
   async function apiJson(url, options = {}) {
-    const response = await fetch(url, { headers: { "content-type": "application/json", ...(options.headers || {}) }, ...options });
+    let response;
+    try {
+      response = await fetch(url, { headers: { "content-type": "application/json", ...(options.headers || {}) }, ...options });
+    } catch (error) {
+      // fetch() only rejects when the request never reached the local server.
+      // COS and API failures still come back as JSON with a readable message.
+      console.error(`request failed: ${url}`, error);
+      throw new Error("本地服务未响应。请重启应用后重试；桌面版重启会自动恢复。");
+    }
     let payload = {};
     try {
       payload = await response.json();
@@ -1915,7 +1923,7 @@
       payload = await apiJson("/api/state");
     } catch (error) {
       console.error("state load failed", error);
-      showToast("本地数据库连接失败，改动不会被保存", "error");
+      showToast("本地数据库连接失败，请重启应用后重试（改动不会被保存）", "error");
     }
 
     const legacy = readLegacyState();
